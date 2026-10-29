@@ -118,6 +118,16 @@ impl Config {
                     cfg.git.max_parallel = want_int(e, 1, MAX_PARALLEL_LIMIT as i64)? as usize
                 }
                 ("stale", "days") => cfg.stale.days = want_int(e, 1, MAX_STALE_DAYS as i64)? as u64,
+                ("github", "accounts") => {
+                    let v = want_str_array(e)?;
+                    if let Some(bad) = v.iter().find(|a| !crate::github::valid_owner(a)) {
+                        return Err(cerr(
+                            e,
+                            format!("accounts entry {bad:?} is not a valid GitHub user or organization name"),
+                        ));
+                    }
+                    cfg.github.accounts = v.clone();
+                }
                 ("ai", "model") => match &e.value {
                     Value::Str(s) if s.is_empty() || valid_model_name(s) => {
                         cfg.ai.model = s.clone()

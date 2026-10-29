@@ -13,6 +13,7 @@ pub struct Config {
     pub git: GitConfig,
     pub ui: UiConfig,
     pub stale: StaleConfig,
+    pub github: GithubConfig,
     pub ai: AiConfig,
 }
 
@@ -52,6 +53,14 @@ pub struct StaleConfig {
 
 /// Largest allowed value for `stale.days` (about ten years).
 pub const MAX_STALE_DAYS: u64 = 3650;
+
+/// Which GitHub accounts are yours. Used only to tell your own repositories
+/// from clones of other people's projects; nothing here is sent anywhere.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GithubConfig {
+    /// GitHub user and organization names, compared without regard to case.
+    pub accounts: Vec<String>,
+}
 
 /// Settings for the optional local model. Nothing here enables any network
 /// use by itself: `ares ask` talks only to Ollama on this machine.
@@ -100,6 +109,7 @@ impl Default for Config {
                 voice: DEFAULT_VOICE.to_string(),
             },
             stale: StaleConfig { days: 90 },
+            github: GithubConfig::default(),
             ai: AiConfig {
                 model: String::new(),
                 ollama_port: DEFAULT_OLLAMA_PORT,

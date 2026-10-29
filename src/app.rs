@@ -152,6 +152,12 @@ fn cmd_config(global: &Global, env: &Env, out: &mut dyn Write, err: &mut dyn Wri
     let _ = writeln!(out, "git.timeout_secs:   {}", cfg.git.timeout_secs);
     let _ = writeln!(out, "git.max_parallel:   {}", cfg.git.max_parallel);
     let _ = writeln!(out, "stale.days:         {}", cfg.stale.days);
+    let accounts = if cfg.github.accounts.is_empty() {
+        "(none set)".to_string()
+    } else {
+        cfg.github.accounts.join(", ")
+    };
+    let _ = writeln!(out, "github.accounts:    {accounts}");
     let model = if cfg.ai.model.is_empty() {
         "(none chosen)"
     } else {
