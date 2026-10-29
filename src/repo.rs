@@ -203,6 +203,39 @@ pub fn inspect_remotes(
     par_map(paths, max_parallel, |p| inspect_remote(p, timeout))
 }
 
+/// Whose GitHub account a repository's `origin` belongs to. Judged only from
+/// the remote URL and the accounts listed in `[github] accounts`, so it never
+/// touches the network.
+// Remove the allows on `Origin` and `origin_of` once `ares ask` uses them.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// The origin belongs to one of your accounts.
+    Yours,
+    /// The origin is on GitHub and belongs to someone else: a clone or fork
+    /// of another account's project.
+    Other,
+    /// Not known: no accounts are configured, or the origin is missing,
+    /// unreadable, or not on github.com.
+    Unknown,
+}
+
+/// Classify a repository's origin against your accounts (compared without
+/// regard to case, as GitHub does).
+#[allow(dead_code)]
+pub fn origin_of(remote: &Result<Remote, String>, accounts: &[String]) -> Origin {
+    match remote {
+        Ok(Remote::GitHub(r)) if !accounts.is_empty() => {
+            if accounts.iter().any(|a| a.eq_ignore_ascii_case(&r.owner)) {
+                Origin::Yours
+            } else {
+                Origin::Other
+            }
+        }
+        _ => Origin::Unknown,
+    }
+}
+
 /// A repository paired with where its `origin` points.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteReport {
