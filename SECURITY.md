@@ -89,6 +89,9 @@ sends nothing.
   is a fixed sentence filled with numbers ARES measured, plus the repository's
   directory name. Git error text, branch names, commit messages, file
   contents, remote URLs, and paths are never included. Tests check this.
+  Even whose account a repository's origin belongs to is sent only as a fixed
+  sentence ("a clone of a project that belongs to a different GitHub
+  account"), never as the account's name.
 - **Structure cannot be broken from outside.** Facts are written one JSON
   object per line, so a hostile directory name (quotes, newlines, text that
   looks like instructions) stays inside its own string. Tests create such

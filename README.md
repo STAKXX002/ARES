@@ -74,6 +74,9 @@ max_parallel = 4              # repositories inspected at once, 1 to 16
 [stale]
 days = 90                     # quiet threshold for `ares stale`, 1 to 3650
 
+[github]
+accounts = []                 # your GitHub user and organization names, e.g. ["STAKXX002"]
+
 [ai]
 model = ""                    # Ollama model name, e.g. "qwen2.5:3b"; empty = none chosen
 ollama_port = 11434           # local Ollama server, 1 to 65535 (127.0.0.1 only)
@@ -88,7 +91,8 @@ Unknown keys are errors, so typos are caught rather than ignored. The
 parser supports only the small TOML subset shown above (strings, integers,
 `true`/`false`, and arrays of strings). The `[ai]` settings only describe
 your own local Ollama; nothing in them turns on any network use beyond
-`127.0.0.1`.
+`127.0.0.1`. `[github] accounts` is only compared with the owner in each
+repository's `origin` URL, on your machine.
 
 ## Voices
 
@@ -208,9 +212,28 @@ answer is shown with the real names again, and nothing real is sent.
 
 Facts are numbered in priority order (conflicts and unreadable repos first), and
 if there are too many, the lowest-priority ones are left out and counted.
-Planned next: a fact for whose GitHub account each repository belongs to (so a
-cloned upstream project is not called neglected), and an optional cloud backend
-that is off by default.
+### Clones of other people's projects
+
+A cloned or forked project's last commit is usually someone else's, and its pull
+requests and issues belong to its owner. To avoid calling such a project
+"neglected", list your own accounts:
+
+```toml
+[github]
+accounts = ["STAKXX002", "my-org"]
+```
+
+ARES then compares the owner in each repository's `origin` URL with your list
+(ignoring case, and without any network access). A repository whose origin
+belongs to someone else gets one fact saying it is a clone of another account's
+project. Its quiet time and GitHub activity (pull requests, issues, CI, new
+commits) are left out of what the model sees, `ares ask --online` does not look
+it up on GitHub, and your local changes to it (uncommitted files, unpushed
+commits) are still reported. The other account's name is never sent to the
+model. Without `accounts`, nothing can be recognised as a clone, and `ares ask`
+prints a tip when it finds repositories on GitHub. Other commands are unchanged.
+
+Planned next: an optional cloud backend that is off by default.
 
 ## What "stale" means
 
@@ -330,7 +353,7 @@ the time is spent starting one `git` process per repository, which is why
   - [x] Local Ollama backend
   - [x] Checking that answers cite real facts
   - [x] `ares ask` answering questions
-  - [ ] Fact for whose GitHub account each repository's origin belongs to
+  - [x] Recognise clones of other accounts' projects (`[github] accounts`)
   - [ ] Optional Groq backend (off by default)
 - [ ] Phase 4: background service and incremental monitoring
 - [ ] Phase 5: advanced intelligence
