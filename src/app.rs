@@ -434,15 +434,20 @@ const GH_TIMEOUT: Duration = Duration::from_secs(20);
 ///
 /// The result lines up with `reports`: `None` for repositories that are not
 /// on GitHub.
+/// Look up GitHub activity for the repositories whose origin is on github.com
+/// and for which `include(index)` is true. Others get `None`.
 fn online_activity(
     p: &Prepared,
     reports: &[repo::RemoteReport],
     env: &Env,
+    include: &dyn Fn(usize) -> bool,
 ) -> Vec<Option<Result<Activity, String>>> {
+    let wanted = |i: usize, r: &repo::RemoteReport| matches!(&r.remote, Ok(Remote::GitHub(_))) && include(i);
     let on_github: Vec<(PathBuf, RepoRef)> = reports
         .iter()
-        .filter_map(|r| match &r.remote {
-            Ok(Remote::GitHub(g)) => Some((r.path.clone(), g.clone())),
+        .enumerate()
+        .filter_map(|(i, r)| match &r.remote {
+            Ok(Remote::GitHub(g)) if wanted(i, r) => Some((r.path.clone(), g.clone())),
             _ => None,
         })
         .collect();
@@ -461,10 +466,8 @@ fn online_activity(
         .into_iter();
     let online: Vec<_> = reports
         .iter()
-        .map(|r| match &r.remote {
-            Ok(Remote::GitHub(_)) => fetched.next(),
-            _ => None,
-        })
+        .enumerate()
+        .map(|(i, r)| if wanted(i, r) { fetched.next() } else { None })
         .collect();
     online
 }
@@ -487,7 +490,7 @@ fn cmd_github(
         return 0;
     }
 
-    let online = online_activity(&p, &reports, env);
+    let online = online_activity(&p, &reports, env, &|_| true);
     let _ = write!(
         out,
         "{}",
@@ -554,16 +557,30 @@ fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err:
     let stale_report = stale::classify(&paired, env.now_secs, p.cfg.stale.days);
     let scanned = started.elapsed();
 
+    // Where each origin points is read from local git config, with no network.
+    let remotes = repo::remote_reports(&p.found.repos, timeout, workers);
+    let origins: Vec<repo::Origin> = remotes
+        .iter()
+        .map(|r| repo::origin_of(&r.remote, &p.cfg.github.accounts))
+        .collect();
+    if p.cfg.github.accounts.is_empty() && remotes.iter().any(|r| matches!(&r.remote, Ok(Remote::GitHub(_)))) {
+        let _ = writeln!(
+            err,
+            "ares: tip: list your GitHub accounts under [github] accounts in the config file, so clones of other people's projects are not reported as neglected."
+        );
+    }
+
+    // Clones of other accounts' projects are not looked up on GitHub: their
+    // activity is not reported, so the requests would only cost time.
     let online = if args.online {
-        let remotes = repo::remote_reports(&p.found.repos, timeout, workers);
-        Some(online_activity(&p, &remotes, env))
+        Some(online_activity(&p, &remotes, env, &|i| origins[i] != repo::Origin::Other))
     } else {
         None
     };
 
     let github = started.elapsed() - scanned;
 
-    let facts = facts::build(&reports, &stale_report, online.as_deref());
+    let facts = facts::build_with(&reports, &stale_report, online.as_deref(), Some(&origins));
     let opts = payload::Options { alias: args.alias };
     let payload = payload::build(args.question.as_deref().unwrap_or(""), &facts, &opts);
 

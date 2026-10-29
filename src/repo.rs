@@ -206,8 +206,6 @@ pub fn inspect_remotes(
 /// Whose GitHub account a repository's `origin` belongs to. Judged only from
 /// the remote URL and the accounts listed in `[github] accounts`, so it never
 /// touches the network.
-// Remove the allows on `Origin` and `origin_of` once `ares ask` uses them.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     /// The origin belongs to one of your accounts.
@@ -222,7 +220,6 @@ pub enum Origin {
 
 /// Classify a repository's origin against your accounts (compared without
 /// regard to case, as GitHub does).
-#[allow(dead_code)]
 pub fn origin_of(remote: &Result<Remote, String>, accounts: &[String]) -> Origin {
     match remote {
         Ok(Remote::GitHub(r)) if !accounts.is_empty() => {

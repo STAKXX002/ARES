@@ -266,6 +266,7 @@ fn online_facts(i: usize, result: &Result<Activity, String>, raw: &mut Vec<Raw>)
 ///
 /// `online`, when given, must line up with `reports` (as produced for
 /// `github --online`): `None` for repositories that are not on GitHub.
+#[cfg(test)]
 pub fn build(
     reports: &[RepoReport],
     stale: &StaleReport,
