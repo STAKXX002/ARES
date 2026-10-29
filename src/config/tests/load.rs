@@ -259,3 +259,41 @@ fn ai_unknown_keys_and_misplaced_keys_are_errors() {
     assert!(load("[ai]\nbackend = \"groq\"\n").is_err());
     assert!(load("[ui]\nmodel = \"x\"\n").is_err());
 }
+
+#[test]
+fn github_accounts_default_to_none() {
+    assert!(Config::default().github.accounts.is_empty());
+    assert!(load("").unwrap().github.accounts.is_empty());
+    assert!(load("[github]\naccounts = []\n").unwrap().github.accounts.is_empty());
+}
+
+#[test]
+fn github_accounts_load_in_order() {
+    let c = load("[github]\naccounts = [\"STAKXX002\", \"my-org\", \"x\"]\n").unwrap();
+    assert_eq!(c.github.accounts, vec!["STAKXX002", "my-org", "x"]);
+    assert_eq!(c.ai, Config::default().ai);
+    assert_eq!(c.stale, Config::default().stale);
+}
+
+#[test]
+fn github_accounts_must_look_like_github_names() {
+    for bad in ["", "-lead", "trail-", "has space", "a/b", "semi;colon", "dot.ted", "under_score", "$(x)", &"a".repeat(40)] {
+        let e = load(&format!("[github]\naccounts = [\"{bad}\"]\n")).unwrap_err();
+        assert!(e.message.contains("not a valid GitHub user or organization name"), "{bad:?}: {e}");
+        assert_eq!(e.line, Some(2));
+    }
+    assert!(load(&format!("[github]\naccounts = [\"{}\"]\n", "a".repeat(39))).is_ok());
+}
+
+#[test]
+fn github_accounts_need_an_array_of_strings() {
+    assert!(load("[github]\naccounts = \"STAKXX002\"\n").is_err());
+    assert!(load("[github]\naccounts = 5\n").is_err());
+    assert!(load("[github]\naccounts = true\n").is_err());
+}
+
+#[test]
+fn github_unknown_keys_are_errors() {
+    assert!(load("[github]\naccount = [\"x\"]\n").is_err());
+    assert!(load("[ai]\naccounts = [\"x\"]\n").is_err());
+}

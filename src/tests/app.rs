@@ -242,6 +242,21 @@ fn config_command_shows_effective_settings() {
 }
 
 #[test]
+fn config_command_shows_github_accounts() {
+    let s = Sandbox::new();
+    let (_, out, _) = go(&["config"], &s.env());
+    assert!(out.contains("github.accounts:    (none set)"), "{out}");
+    s.write_config("[github]\naccounts = [\"STAKXX002\", \"my-org\"]\n");
+    let (c, out, _) = go(&["config"], &s.env());
+    assert_eq!(c, 0);
+    assert!(out.contains("github.accounts:    STAKXX002, my-org"), "{out}");
+    s.write_config("[github]\naccounts = [\"bad name\"]\n");
+    let (c, _, err) = go(&["config"], &s.env());
+    assert_eq!(c, 1);
+    assert!(err.contains("line 2") && err.contains("not a valid GitHub user or organization name"), "{err}");
+}
+
+#[test]
 fn config_command_shows_ai_settings() {
     let s = Sandbox::new();
     let (_, out, _) = go(&["config"], &s.env());
