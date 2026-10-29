@@ -322,3 +322,112 @@ fn kind_names_are_stable_identifiers() {
     assert_eq!(Kind::Summary.as_str(), "summary");
     assert!(Kind::Summary < Kind::Conflicted && Kind::Conflicted < Kind::Quiet);
 }
+
+// ---- clones of other accounts' projects ----
+
+use crate::facts::build_with;
+use crate::repo::Origin;
+
+const CLONE_SENTENCE: &str = "is a clone of a project that belongs to a different GitHub account, so its quiet time and GitHub activity are not reported.";
+
+fn busy_upstream() -> Activity {
+    Activity {
+        open_prs: 31,
+        open_issues: Some(2),
+        ci: Some(ci("completed", Some("failure"))),
+        sync: Some(SyncState::FetchNeeded { new_commits: 2 }),
+        ..act()
+    }
+}
+
+fn old_item(name: &str) -> StaleItem {
+    StaleItem {
+        name: name.into(),
+        path: Path::new("/r").join(name),
+        age_days: 159,
+        dirty_files: 0,
+        unpushed: 0,
+    }
+}
+
+#[test]
+fn a_clone_gets_one_fact_and_none_of_the_upstreams_activity() {
+    let reports = vec![rep("wireguard-go", st()), rep("mine", st())];
+    let stale = StaleReport {
+        days: 90,
+        total: 2,
+        inactive: vec![old_item("wireguard-go"), old_item("mine")],
+        ..StaleReport::default()
+    };
+    let online = vec![Some(Ok(busy_upstream())), Some(Ok(busy_upstream()))];
+    let origins = [Origin::Other, Origin::Yours];
+    let f = build_with(&reports, &stale, Some(&online), Some(&origins));
+    let t = texts(&f);
+
+    assert!(t.contains(&format!("wireguard-go {CLONE_SENTENCE}")), "{t:?}");
+    for noise in ["no commit", "pull request", "issue", "CI", "fetched"] {
+        assert!(
+            !t.iter().any(|x| x.starts_with("wireguard-go ") && x.contains(noise)),
+            "{noise}: {t:?}"
+        );
+    }
+    // Your own repository keeps all of its facts.
+    assert!(t.contains(&"mine has had no commit for 159 days.".to_string()));
+    assert!(t.contains(&"mine has 31 pull requests open.".to_string()));
+    assert!(t.contains(&"mine has 2 issues open.".to_string()));
+    assert!(t.contains(&"mine has 2 new commits on GitHub that are not fetched yet.".to_string()));
+}
+
+#[test]
+fn a_clone_keeps_its_local_state_facts() {
+    let mut s = st();
+    s.untracked = 2;
+    s.changed_files = 2;
+    s.ahead = Some(3);
+    let reports = vec![rep("fork", s)];
+    let f = build_with(&reports, &no_stale(), None, Some(&[Origin::Other]));
+    let t = texts(&f);
+    assert!(t.iter().any(|x| x.starts_with("fork has 2 files uncommitted")), "{t:?}");
+    assert!(t.iter().any(|x| x.starts_with("fork has 3 commits not yet pushed")), "{t:?}");
+    assert!(t.contains(&format!("fork {CLONE_SENTENCE}")));
+}
+
+#[test]
+fn yours_and_unknown_origins_change_nothing() {
+    let reports = vec![rep("a", st()), rep("b", st())];
+    let stale = StaleReport {
+        days: 90,
+        total: 2,
+        inactive: vec![old_item("a")],
+        ..StaleReport::default()
+    };
+    let online = vec![Some(Ok(busy_upstream())), None];
+    let plain = build(&reports, &stale, Some(&online));
+    for origins in [vec![Origin::Yours, Origin::Unknown], vec![Origin::Unknown, Origin::Unknown]] {
+        let f = build_with(&reports, &stale, Some(&online), Some(&origins));
+        assert_eq!(texts(&f), texts(&plain));
+    }
+    assert_eq!(texts(&build_with(&reports, &stale, Some(&online), None)), texts(&plain));
+}
+
+#[test]
+fn a_short_origins_list_treats_the_rest_as_unknown() {
+    let reports = vec![rep("a", st()), rep("b", st())];
+    let online = vec![Some(Ok(busy_upstream())), Some(Ok(busy_upstream()))];
+    let f = build_with(&reports, &no_stale(), Some(&online), Some(&[Origin::Other]));
+    let t = texts(&f);
+    assert!(!t.iter().any(|x| x.starts_with("a ") && x.contains("pull request")));
+    assert!(t.contains(&"b has 31 pull requests open.".to_string()));
+}
+
+#[test]
+fn the_clone_fact_ranks_right_after_the_summaries_and_names_no_account() {
+    let reports = vec![rep("fork", st())];
+    let f = build_with(&reports, &no_stale(), None, Some(&[Origin::Other]));
+    assert_eq!(f.facts[2].kind, Kind::OtherAccount);
+    assert_eq!(f.facts[2].id, 3);
+    assert_eq!(f.facts[2].kind.as_str(), "other_account");
+    // A fixed sentence: no owner name and no digits for a model to repeat.
+    assert_eq!(f.facts[2].predicate, CLONE_SENTENCE);
+    assert!(!f.facts[2].predicate.chars().any(|c| c.is_ascii_digit()));
+}
