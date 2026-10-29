@@ -1515,3 +1515,119 @@ fn rejected_statements_stay_hidden_unless_show_rejected_is_given() {
     assert!(err.contains(&format!("citing [{dirty}]")), "{err}");
     assert!(!out.contains("40 files"), "rejected text never goes to the answer on stdout");
 }
+
+// ---- clones of other accounts' projects ----
+
+/// `mine` is under STAKXX002 and `upstream` under another account, both with
+/// pull requests on GitHub. `plain` has no remote.
+fn clone_sandbox() -> (Sandbox, FakeGh) {
+    let s = Sandbox::new();
+    let mine = s.repo("mine");
+    git(&mine, &["remote", "add", "origin", "https://github.com/STAKXX002/mine.git"]);
+    let up = s.repo("upstream");
+    git(&up, &["remote", "add", "origin", "git@github.com:WireGuard/upstream.git"]);
+    s.repo("plain");
+    let info = r#"{"private": false, "archived": false, "fork": false, "default_branch": "main",
+                   "pushed_at": "2023-11-14T22:13:20Z", "open_issues_count": 7}"#;
+    let pulls = r#"[{"number": 1}, {"number": 2}, {"number": 3}]"#;
+    let gh = FakeGh::new(&[
+        Route::ok("repos/STAKXX002/mine", info),
+        Route::ok("repos/STAKXX002/mine/pulls*", pulls),
+        Route::ok("repos/WireGuard/upstream", info),
+        Route::ok("repos/WireGuard/upstream/pulls*", pulls),
+    ]);
+    (s, gh)
+}
+
+fn fact_lines(out: &str) -> Vec<String> {
+    fact_json_lines(payload_block(out))
+        .iter()
+        .map(|f| format!("{} {}", f["repo"].as_str().unwrap_or(""), f["text"].as_str().unwrap()).trim().to_string())
+        .collect()
+}
+
+const CLONE: &str = "upstream is a clone of a project that belongs to a different GitHub account, so its quiet time and GitHub activity are not reported.";
+
+#[test]
+fn with_accounts_set_a_clone_is_marked_and_its_activity_left_out() {
+    let (s, gh) = clone_sandbox();
+    s.write_config("[github]\naccounts = [\"STAKXX002\"]\n");
+    let (c, out, err) = go(&["ask", "--dry-run", "--online", "--root", &code_arg(&s)], &with_gh(&s, &gh));
+    assert_eq!(c, 0, "{err}");
+    let facts = fact_lines(&out);
+    assert!(facts.contains(&CLONE.to_string()), "{facts:?}");
+    assert!(facts.contains(&"mine has 3 pull requests open.".to_string()), "{facts:?}");
+    assert!(facts.contains(&"mine has 4 issues open.".to_string()), "{facts:?}");
+    assert!(!facts.iter().any(|f| f.starts_with("upstream ") && (f.contains("pull request") || f.contains("issues"))), "{facts:?}");
+    assert!(!err.contains("tip:"), "{err}");
+}
+
+#[test]
+fn a_clone_is_not_looked_up_on_github_at_all() {
+    let (s, gh) = clone_sandbox();
+    s.write_config("[github]\naccounts = [\"STAKXX002\"]\n");
+    let _ = go(&["ask", "--dry-run", "--online", "--root", &code_arg(&s)], &with_gh(&s, &gh));
+    let calls = gh.calls();
+    assert!(calls.iter().any(|c| c.contains("repos/STAKXX002/mine")), "{calls:?}");
+    assert!(!calls.iter().any(|c| c.contains("WireGuard")), "{calls:?}");
+}
+
+#[test]
+fn the_other_accounts_name_never_reaches_the_payload() {
+    let (s, gh) = clone_sandbox();
+    s.write_config("[github]\naccounts = [\"STAKXX002\"]\n");
+    let (_, out, _) = go(&["ask", "--dry-run", "--online", "--root", &code_arg(&s)], &with_gh(&s, &gh));
+    let payload = payload_block(&out);
+    assert!(!payload.contains("WireGuard"));
+    assert!(!payload.contains("STAKXX002"));
+    assert!(!payload.contains("github.com"));
+}
+
+#[test]
+fn clones_are_recognised_without_going_online() {
+    let (s, gh) = clone_sandbox();
+    s.write_config("[github]\naccounts = [\"STAKXX002\"]\n");
+    let (c, out, _) = go(&["ask", "--dry-run", "--root", &code_arg(&s)], &with_gh(&s, &gh));
+    assert_eq!(c, 0);
+    assert!(fact_lines(&out).contains(&CLONE.to_string()));
+    assert!(gh.calls().is_empty(), "no network without --online");
+}
+
+#[test]
+fn account_names_in_the_config_match_without_regard_to_case() {
+    let (s, gh) = clone_sandbox();
+    s.write_config("[github]\naccounts = [\"stakxx002\"]\n");
+    let (_, out, _) = go(&["ask", "--dry-run", "--root", &code_arg(&s)], &with_gh(&s, &gh));
+    let facts = fact_lines(&out);
+    assert!(facts.contains(&CLONE.to_string()));
+    assert!(!facts.iter().any(|f| f.starts_with("mine is a clone")));
+}
+
+#[test]
+fn without_accounts_nothing_is_marked_and_a_tip_explains_why() {
+    let (s, gh) = clone_sandbox();
+    let (c, out, err) = go(&["ask", "--dry-run", "--online", "--root", &code_arg(&s)], &with_gh(&s, &gh));
+    assert_eq!(c, 0);
+    let facts = fact_lines(&out);
+    assert!(!facts.iter().any(|f| f.contains("is a clone")), "{facts:?}");
+    assert!(facts.contains(&"upstream has 3 pull requests open.".to_string()), "{facts:?}");
+    assert!(err.contains("ares: tip: list your GitHub accounts under [github] accounts"), "{err}");
+    assert!(gh.calls().iter().any(|c| c.contains("WireGuard")));
+}
+
+#[test]
+fn no_tip_when_no_repository_is_on_github() {
+    let s = stale_sandbox();
+    let (_, _, err) = go(&["ask", "--dry-run", "--root", &code_arg(&s)], &s.env());
+    assert!(!err.contains("tip:"), "{err}");
+}
+
+#[test]
+fn the_github_command_still_reports_clones() {
+    let (s, gh) = clone_sandbox();
+    s.write_config("[github]\naccounts = [\"STAKXX002\"]\n");
+    let (c, out, _) = go(&["github", "--online", "--root", &code_arg(&s)], &with_gh(&s, &gh));
+    assert_eq!(c, 0);
+    assert!(out.contains("WireGuard/upstream"), "{out}");
+    assert!(gh.calls().iter().any(|c| c.contains("WireGuard")));
+}
