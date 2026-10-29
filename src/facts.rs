@@ -10,7 +10,7 @@
 //! cite them and ARES can check the citations.
 
 use crate::gh::activity::{Activity, CiState, SyncState};
-use crate::repo::RepoReport;
+use crate::repo::{Origin, RepoReport};
 use crate::stale::StaleReport;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -28,6 +28,7 @@ const MAX_NAME: usize = 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
     Summary,
+    OtherAccount,
     Conflicted,
     Unreadable,
     Uncommitted,
@@ -47,6 +48,7 @@ impl Kind {
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Summary => "summary",
+            Kind::OtherAccount => "other_account",
             Kind::Conflicted => "conflicted",
             Kind::Unreadable => "unreadable",
             Kind::Uncommitted => "uncommitted",
@@ -269,6 +271,24 @@ pub fn build(
     stale: &StaleReport,
     online: Option<&[Option<Result<Activity, String>>]>,
 ) -> Facts {
+    build_with(reports, stale, online, None)
+}
+
+/// Like [`build`], also knowing whose GitHub account each repository's origin
+/// belongs to (`origins`, in the same order as `reports`).
+///
+/// A repository whose origin is [`Origin::Other`] is a clone or fork of
+/// someone else's project. It gets one fact saying so, and its quiet time and
+/// GitHub activity (pull requests, issues, CI, new commits) are left out,
+/// because those describe the other account's project, not your work. Its
+/// local state (uncommitted files, unpushed commits) is still reported.
+pub fn build_with(
+    reports: &[RepoReport],
+    stale: &StaleReport,
+    online: Option<&[Option<Result<Activity, String>>]>,
+    origins: Option<&[Origin]>,
+) -> Facts {
+    let other = |i: usize| origins.and_then(|o| o.get(i)).copied() == Some(Origin::Other);
     let names = unique_names(reports);
     let mut raw: Vec<Raw> = vec![
         (
@@ -288,7 +308,13 @@ pub fn build(
 
     for (i, r) in reports.iter().enumerate() {
         local_facts(i, r, &mut raw);
-        if let Some(Some(result)) = online.map(|o| o.get(i)).flatten() {
+        if other(i) {
+            raw.push((
+                Kind::OtherAccount,
+                Some(i),
+                "is a clone of a project that belongs to a different GitHub account, so its quiet time and GitHub activity are not reported.".to_string(),
+            ));
+        } else if let Some(Some(result)) = online.map(|o| o.get(i)).flatten() {
             online_facts(i, result, &mut raw);
         }
     }
@@ -299,7 +325,7 @@ pub fn build(
         .map(|(i, r)| (r.path.as_path(), i))
         .collect();
     for item in &stale.inactive {
-        if let Some(&i) = by_path.get(item.path.as_path()) {
+        if let Some(&i) = by_path.get(item.path.as_path()).filter(|&&i| !other(i)) {
             raw.push((
                 Kind::Quiet,
                 Some(i),
