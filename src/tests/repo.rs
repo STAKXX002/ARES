@@ -437,3 +437,55 @@ fn last_commit_time_ignores_commits_that_only_exist_on_the_remote() {
     // The fetched commit is only on origin/main, not on a local branch.
     assert_eq!(last_commit_time(&work, T), Ok(Some(1_577_836_800)));
 }
+
+// ---- whose account an origin belongs to ----
+
+fn on_github(owner: &str, name: &str) -> Result<crate::repo::Remote, String> {
+    Ok(crate::repo::Remote::GitHub(RepoRef {
+        owner: owner.into(),
+        name: name.into(),
+    }))
+}
+
+fn mine(names: &[&str]) -> Vec<String> {
+    names.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn an_origin_under_your_account_is_yours() {
+    use crate::repo::{origin_of, Origin};
+    assert_eq!(origin_of(&on_github("STAKXX002", "ARES"), &mine(&["STAKXX002"])), Origin::Yours);
+    assert_eq!(origin_of(&on_github("my-org", "tool"), &mine(&["STAKXX002", "my-org"])), Origin::Yours);
+}
+
+#[test]
+fn account_names_match_without_regard_to_case() {
+    use crate::repo::{origin_of, Origin};
+    assert_eq!(origin_of(&on_github("stakxx002", "ARES"), &mine(&["STAKXX002"])), Origin::Yours);
+    assert_eq!(origin_of(&on_github("STAKXX002", "ARES"), &mine(&["stakxx002"])), Origin::Yours);
+}
+
+#[test]
+fn an_origin_under_another_account_is_other() {
+    use crate::repo::{origin_of, Origin};
+    assert_eq!(origin_of(&on_github("WireGuard", "wireguard-go"), &mine(&["STAKXX002"])), Origin::Other);
+    // A prefix or suffix of your name is not your name.
+    assert_eq!(origin_of(&on_github("STAKXX0021", "x"), &mine(&["STAKXX002"])), Origin::Other);
+    assert_eq!(origin_of(&on_github("TAKXX002", "x"), &mine(&["STAKXX002"])), Origin::Other);
+}
+
+#[test]
+fn without_accounts_nothing_can_be_said() {
+    use crate::repo::{origin_of, Origin};
+    assert_eq!(origin_of(&on_github("WireGuard", "wireguard-go"), &[]), Origin::Unknown);
+    assert_eq!(origin_of(&on_github("STAKXX002", "ARES"), &[]), Origin::Unknown);
+}
+
+#[test]
+fn missing_odd_or_unreadable_origins_are_unknown() {
+    use crate::repo::{origin_of, Origin, Remote};
+    let a = mine(&["STAKXX002"]);
+    assert_eq!(origin_of(&Ok(Remote::None), &a), Origin::Unknown);
+    assert_eq!(origin_of(&Ok(Remote::Other), &a), Origin::Unknown);
+    assert_eq!(origin_of(&Err("git failed".into()), &a), Origin::Unknown);
+}
