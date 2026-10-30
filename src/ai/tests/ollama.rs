@@ -53,7 +53,7 @@ fn the_request_is_deterministic_bounded_and_constrained() {
     let b = body_of(req);
     assert_eq!(b["model"], "qwen2.5:1.5b");
     assert_eq!(b["prompt"], prompt.as_str(), "the prompt must be sent unchanged");
-    assert_eq!(b["stream"], false);
+    assert_eq!(b["stream"], true);
     assert_eq!(b["options"]["temperature"], 0);
     assert_eq!(b["options"]["seed"], 0);
     assert_eq!(b["options"]["num_predict"], NUM_PREDICT);
@@ -214,7 +214,7 @@ fn the_prompt_is_json_escaped_so_it_cannot_alter_the_request() {
     Ollama::new(settings(port)).unwrap().complete(nasty).unwrap();
     let b = body_of(&srv.requests()[0]);
     assert_eq!(b["prompt"], nasty);
-    assert_eq!(b["stream"], false, "the prompt must not be able to change other fields");
+    assert_eq!(b["stream"], true, "the prompt must not be able to change other fields");
 }
 
 #[test]

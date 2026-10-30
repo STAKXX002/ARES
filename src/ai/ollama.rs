@@ -10,7 +10,7 @@
 //! a prompt that does not fit, which is where the instructions are. So the
 //! window is always set to fit the prompt and the reply.
 
-use super::http::{post_json, HttpError};
+use super::http::{post_json_stream, HttpError};
 use crate::redact::redact;
 use serde_json::{json, Value};
 use std::fmt;
@@ -117,7 +117,7 @@ fn request_body(s: &Settings, prompt: &str, format: Value) -> String {
     let mut body = json!({
         "model": s.model,
         "prompt": prompt,
-        "stream": false,
+        "stream": true,
         "format": format,
         "options": {
             "temperature": 0,
@@ -165,50 +165,142 @@ impl Ollama {
         &self.settings.model
     }
 
-    fn send(&self, prompt: &str, format: Value) -> Result<(u16, Vec<u8>), BackendError> {
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, self.settings.port));
-        let body = request_body(&self.settings, prompt, format);
-        match post_json(addr, "/api/generate", &body, self.settings.timeout, MAX_RESPONSE) {
-            Ok(r) => Ok((r.status, r.body)),
-            Err(HttpError::Connect(_)) => Err(BackendError::NotRunning(self.settings.port)),
-            Err(HttpError::Timeout) => Err(BackendError::Timeout(self.settings.timeout)),
-            Err(HttpError::TooLarge) => Err(BackendError::BadResponse("the reply was too large".into())),
-            Err(HttpError::Malformed(m)) => Err(BackendError::BadResponse(m)),
-            Err(HttpError::NotLoopback) | Err(HttpError::InvalidRequest(_)) => {
-                Err(BackendError::Failed("the request was refused before it was sent".into()))
+    fn map_http(&self, e: HttpError) -> BackendError {
+        match e {
+            HttpError::Connect(_) => BackendError::NotRunning(self.settings.port),
+            HttpError::Timeout => BackendError::Timeout(self.settings.timeout),
+            HttpError::TooLarge => BackendError::BadResponse("the reply was too large".into()),
+            HttpError::Malformed(m) => BackendError::BadResponse(m),
+            HttpError::NotLoopback | HttpError::InvalidRequest(_) => {
+                BackendError::Failed("the request was refused before it was sent".into())
             }
-            Err(HttpError::Io(e)) => Err(BackendError::Failed(redact(&e.to_string()))),
+            HttpError::Io(e) => BackendError::Failed(redact(&e.to_string())),
         }
     }
 
-    /// Send `prompt` and return the model's raw reply text.
-    pub fn complete(&self, prompt: &str) -> Result<String, BackendError> {
-        let (mut status, mut body) = self.send(prompt, schema())?;
+    /// One request. Tokens go to `on_text` as they arrive.
+    fn stream_once(
+        &self,
+        prompt: &str,
+        format: Value,
+        on_text: &mut dyn FnMut(&str),
+    ) -> Result<Attempt, BackendError> {
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, self.settings.port));
+        let body = request_body(&self.settings, prompt, format);
+        let mut a = Attempt::default();
+        let mut pending: Vec<u8> = Vec::new();
+        let status = post_json_stream(addr, "/api/generate", &body, self.settings.timeout, MAX_RESPONSE, &mut |status, bytes| {
+            if status != 200 {
+                a.error_body.extend_from_slice(bytes);
+                return;
+            }
+            pending.extend_from_slice(bytes);
+            while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = pending.drain(..=pos).collect();
+                a.take_line(&line, on_text);
+            }
+        })
+        .map_err(|e| self.map_http(e))?;
+        if !pending.is_empty() {
+            let line = std::mem::take(&mut pending);
+            a.take_line(&line, on_text);
+        }
+        a.status = status;
+        Ok(a)
+    }
+
+    /// Send `prompt` and return the model's reply, calling `on_text` with each
+    /// piece of text as it arrives. A reply cut off at the length limit is
+    /// returned with `truncated` set, so what was written can still be used.
+    pub fn complete_stream(&self, prompt: &str, on_text: &mut dyn FnMut(&str)) -> Result<Reply, BackendError> {
+        let mut a = self.stream_once(prompt, schema(), on_text)?;
 
         // An older server may not accept a JSON schema for `format`. Ask again
         // for plain JSON mode.
-        if status == 400 && error_text(&body).to_ascii_lowercase().contains("format") {
-            let retry = self.send(prompt, json!("json"))?;
-            status = retry.0;
-            body = retry.1;
+        if a.status == 400 && error_text(&a.error_body).to_ascii_lowercase().contains("format") {
+            a = self.stream_once(prompt, json!("json"), on_text)?;
         }
 
-        match status {
+        match a.status {
             200 => {
-                let v: Value = serde_json::from_slice(&body)
-                    .map_err(|_| BackendError::BadResponse("the reply is not valid JSON".into()))?;
-                if v.get("done_reason").and_then(Value::as_str) == Some("length") {
-                    return Err(BackendError::Truncated);
+                if let Some(e) = a.stream_error {
+                    return Err(BackendError::Failed(e));
                 }
-                v.get("response")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .ok_or_else(|| BackendError::BadResponse("the reply has no text".into()))
+                if !a.saw_response && !a.truncated {
+                    return Err(BackendError::BadResponse(if a.bad_json {
+                        "the reply is not valid JSON".into()
+                    } else {
+                        "the reply has no text".into()
+                    }));
+                }
+                Ok(Reply {
+                    text: a.text,
+                    truncated: a.truncated,
+                })
             }
-            404 if error_text(&body).to_ascii_lowercase().contains("not found") => {
+            404 if error_text(&a.error_body).to_ascii_lowercase().contains("not found") => {
                 Err(BackendError::ModelMissing(self.settings.model.clone()))
             }
-            other => Err(BackendError::Failed(format!("status {other}: {}", error_text(&body)))),
+            other => Err(BackendError::Failed(format!("status {other}: {}", error_text(&a.error_body)))),
+        }
+    }
+
+    /// Send `prompt` and return the model's whole reply text.
+    pub fn complete(&self, prompt: &str) -> Result<String, BackendError> {
+        let r = self.complete_stream(prompt, &mut |_| {})?;
+        if r.truncated {
+            return Err(BackendError::Truncated);
+        }
+        Ok(r.text)
+    }
+}
+
+/// What the model said, and whether it was cut off at the length limit.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// Everything learned from one request.
+#[derive(Default)]
+struct Attempt {
+    status: u16,
+    text: String,
+    truncated: bool,
+    /// An `{"error": ...}` line inside an otherwise successful stream.
+    stream_error: Option<String>,
+    bad_json: bool,
+    /// A `response` field was seen, even an empty one.
+    saw_response: bool,
+    /// The body of a non-200 reply.
+    error_body: Vec<u8>,
+}
+
+impl Attempt {
+    /// Handle one line of Ollama's newline-delimited JSON.
+    fn take_line(&mut self, line: &[u8], on_text: &mut dyn FnMut(&str)) {
+        let line = String::from_utf8_lossy(line);
+        let line = line.trim();
+        if line.is_empty() {
+            return;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            self.bad_json = true;
+            return;
+        };
+        if let Some(e) = v.get("error").and_then(Value::as_str) {
+            self.stream_error = Some(error_text(e.as_bytes()));
+        }
+        if let Some(piece) = v.get("response").and_then(Value::as_str) {
+            self.saw_response = true;
+            if !piece.is_empty() {
+                self.text.push_str(piece);
+                on_text(piece);
+            }
+        }
+        if v.get("done_reason").and_then(Value::as_str) == Some("length") {
+            self.truncated = true;
         }
     }
 }

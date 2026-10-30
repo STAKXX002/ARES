@@ -64,17 +64,10 @@ fn valid_path(path: &str) -> bool {
         && path.bytes().all(|b| b.is_ascii_graphic() && b != b'?' && b != b'#')
 }
 
-/// Send `body` (JSON) to `addr` at `path` and read the whole response.
-///
-/// `deadline` covers sending and receiving. `max_response` bounds the total
-/// bytes read, headers included.
-pub fn post_json(
-    addr: SocketAddr,
-    path: &str,
-    body: &str,
-    deadline: Duration,
-    max_response: usize,
-) -> Result<Response, HttpError> {
+/// Connect to a loopback address and send one JSON `POST`. Returns the open
+/// connection and the time the exchange started, so one deadline can cover
+/// everything that follows.
+fn open_and_send(addr: SocketAddr, path: &str, body: &str, deadline: Duration) -> Result<(TcpStream, Instant), HttpError> {
     if !addr.ip().is_loopback() {
         return Err(HttpError::NotLoopback);
     }
@@ -103,6 +96,22 @@ pub fn post_json(
         })?;
     }
     stream.flush().map_err(HttpError::Io)?;
+    Ok((stream, start))
+}
+
+/// Send `body` (JSON) to `addr` at `path` and read the whole response.
+///
+/// `deadline` covers sending and receiving. `max_response` bounds the total
+/// bytes read, headers included.
+pub fn post_json(
+    addr: SocketAddr,
+    path: &str,
+    body: &str,
+    deadline: Duration,
+    max_response: usize,
+) -> Result<Response, HttpError> {
+    let (mut stream, start) = open_and_send(addr, path, body, deadline)?;
+    let remaining = |start: Instant| deadline.checked_sub(start.elapsed()).filter(|d| !d.is_zero());
 
     let mut raw: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -127,6 +136,205 @@ pub fn post_json(
         }
     }
     parse_response(&raw, max_response)
+}
+
+/// Like [`post_json`], but hands the response body to `on_body` as it
+/// arrives instead of collecting it. `on_body` gets the status and the next
+/// piece of the decoded body (chunked encoding removed); it is called only
+/// when there is data. Returns the status once the body has ended.
+///
+/// The same loopback rule, deadline, and size limit apply. A body that ends
+/// before it is complete is an error.
+pub fn post_json_stream(
+    addr: SocketAddr,
+    path: &str,
+    body: &str,
+    deadline: Duration,
+    max_response: usize,
+    on_body: &mut dyn FnMut(u16, &[u8]),
+) -> Result<u16, HttpError> {
+    let (mut stream, start) = open_and_send(addr, path, body, deadline)?;
+    let remaining = |start: Instant| deadline.checked_sub(start.elapsed()).filter(|d| !d.is_zero());
+
+    let mut head: Vec<u8> = Vec::new();
+    let mut parsed: Option<(u16, BodyDecoder)> = None;
+    let mut total = 0usize;
+    let mut chunk = [0u8; 8192];
+    loop {
+        let left = remaining(start).ok_or(HttpError::Timeout)?;
+        stream.set_read_timeout(Some(left)).map_err(HttpError::Io)?;
+        let n = match stream.read(&mut chunk) {
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                return Err(HttpError::Timeout)
+            }
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset && parsed.is_some() => 0,
+            Err(e) => return Err(HttpError::Io(e)),
+        };
+        if n == 0 {
+            return match parsed {
+                Some((status, d)) if d.finished_at_close() => Ok(status),
+                Some(_) => Err(malformed("the response ended early")),
+                None => Err(malformed("no end of headers")),
+            };
+        }
+        total += n;
+        if total > max_response {
+            return Err(HttpError::TooLarge);
+        }
+        let mut data: &[u8] = &chunk[..n];
+        if parsed.is_none() {
+            head.extend_from_slice(data);
+            let Some(end) = find(&head, b"\r\n\r\n") else {
+                if head.len() > HEADER_LIMIT {
+                    return Err(malformed("headers too large"));
+                }
+                continue;
+            };
+            let (status, decoder) = parse_head(&head[..end])?;
+            let rest = head[end + 4..].to_vec();
+            parsed = Some((status, decoder));
+            // Feed whatever followed the headers in the same read.
+            let (st, dec) = parsed.as_mut().unwrap();
+            let out = dec.feed(&rest)?;
+            if !out.is_empty() {
+                on_body(*st, &out);
+            }
+            if dec.done() {
+                return Ok(*st);
+            }
+            data = &[];
+        }
+        if let Some((st, dec)) = parsed.as_mut() {
+            if !data.is_empty() {
+                let out = dec.feed(data)?;
+                if !out.is_empty() {
+                    on_body(*st, &out);
+                }
+            }
+            if dec.done() {
+                return Ok(*st);
+            }
+        }
+    }
+}
+
+/// Read the status line and the headers that decide how the body is framed.
+fn parse_head(head: &[u8]) -> Result<(u16, BodyDecoder), HttpError> {
+    let head = std::str::from_utf8(head).map_err(|_| malformed("headers are not text"))?;
+    let mut lines = head.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    let mut parts = status_line.splitn(3, ' ');
+    if !parts.next().unwrap_or("").starts_with("HTTP/1.") {
+        return Err(malformed("not an HTTP/1.x response"));
+    }
+    let status: u16 = parts
+        .next()
+        .and_then(|s| s.parse().ok())
+        .filter(|s| (100..=599).contains(s))
+        .ok_or_else(|| malformed("bad status code"))?;
+    let mut length: Option<usize> = None;
+    let mut chunked = false;
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            let value = value.trim();
+            match name.trim().to_ascii_lowercase().as_str() {
+                "content-length" => length = Some(value.parse().map_err(|_| malformed("bad content-length"))?),
+                "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),
+                _ => {}
+            }
+        }
+    }
+    let mode = if chunked {
+        Mode::Chunked(ChunkState::Size)
+    } else if let Some(n) = length {
+        Mode::Length(n)
+    } else {
+        Mode::UntilClose
+    };
+    Ok((status, BodyDecoder { mode, buf: Vec::new() }))
+}
+
+enum ChunkState {
+    Size,
+    Data(usize),
+    Crlf,
+    Done,
+}
+
+enum Mode {
+    Chunked(ChunkState),
+    Length(usize),
+    UntilClose,
+}
+
+/// Turns the bytes after the headers into body bytes, a read at a time.
+struct BodyDecoder {
+    mode: Mode,
+    buf: Vec<u8>,
+}
+
+impl BodyDecoder {
+    fn done(&self) -> bool {
+        matches!(self.mode, Mode::Chunked(ChunkState::Done) | Mode::Length(0))
+    }
+
+    /// Whether the connection closing now is a normal end of the body.
+    fn finished_at_close(&self) -> bool {
+        self.done() || matches!(self.mode, Mode::UntilClose)
+    }
+
+    fn feed(&mut self, data: &[u8]) -> Result<Vec<u8>, HttpError> {
+        match &mut self.mode {
+            Mode::UntilClose => Ok(data.to_vec()),
+            Mode::Length(left) => {
+                let take = data.len().min(*left);
+                *left -= take;
+                Ok(data[..take].to_vec())
+            }
+            Mode::Chunked(_) => {
+                self.buf.extend_from_slice(data);
+                let mut out = Vec::new();
+                loop {
+                    let Mode::Chunked(state) = &mut self.mode else { unreachable!() };
+                    match state {
+                        ChunkState::Size => {
+                            let Some(end) = find(&self.buf, b"\r\n") else { break };
+                            let text = std::str::from_utf8(&self.buf[..end]).map_err(|_| malformed("bad chunk header"))?;
+                            let text = text.split(';').next().unwrap_or("").trim();
+                            let size = usize::from_str_radix(text, 16).map_err(|_| malformed("bad chunk size"))?;
+                            self.buf.drain(..end + 2);
+                            *state = if size == 0 { ChunkState::Done } else { ChunkState::Data(size) };
+                        }
+                        ChunkState::Data(n) => {
+                            if self.buf.is_empty() {
+                                break;
+                            }
+                            let take = self.buf.len().min(*n);
+                            out.extend(self.buf.drain(..take));
+                            *n -= take;
+                            if *n == 0 {
+                                *state = ChunkState::Crlf;
+                            }
+                        }
+                        ChunkState::Crlf => {
+                            if self.buf.len() < 2 {
+                                break;
+                            }
+                            if &self.buf[..2] != b"\r\n" {
+                                return Err(malformed("chunk is not followed by CRLF"));
+                            }
+                            self.buf.drain(..2);
+                            *state = ChunkState::Size;
+                        }
+                        ChunkState::Done => break,
+                    }
+                }
+                Ok(out)
+            }
+        }
+    }
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
