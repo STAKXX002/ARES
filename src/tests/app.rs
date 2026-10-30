@@ -1632,3 +1632,118 @@ fn the_github_command_still_reports_clones() {
     assert!(out.contains("WireGuard/upstream"), "{out}");
     assert!(gh.calls().iter().any(|c| c.contains("WireGuard")));
 }
+
+// ---- live answers ----
+
+fn stream_reply(text: &str, size: usize, done_reason: &str) -> Behavior {
+    let chars: Vec<char> = text.chars().collect();
+    let mut lines: Vec<String> = chars
+        .chunks(size)
+        .map(|c| serde_json::json!({"response": c.iter().collect::<String>(), "done": false}).to_string() + "\n")
+        .collect();
+    lines.push(serde_json::json!({"response": "", "done": true, "done_reason": done_reason}).to_string() + "\n");
+    let mut out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    for l in lines {
+        out.extend_from_slice(format!("{:x}\r\n{l}\r\n", l.len()).as_bytes());
+    }
+    out.extend_from_slice(b"0\r\n\r\n");
+    Behavior::Raw(out)
+}
+
+/// A sandbox, the id of its "old is quiet" fact, and a server that streams
+/// `reply` for that id (use `{ID}` in the reply).
+fn streaming_setup(reply: &str, done_reason: &str) -> (Sandbox, String, FakeHttp) {
+    let probe = FakeHttp::serve(vec![]);
+    let s = ai_sandbox(&probe);
+    let id = fact_id(&s, "old has had no commit for 277 days.");
+    let reply = reply.replace("{ID}", &id);
+    let srv = FakeHttp::serve(vec![stream_reply(&reply, 11, done_reason)]);
+    s.write_config(&format!(
+        "[ai]\nmodel = \"qwen2.5:1.5b\"\nollama_port = {}\ntimeout_secs = 5\n",
+        srv.addr.port()
+    ));
+    (s, id, srv)
+}
+
+const ONE_GOOD: &str = r#"{"statements":[{"text":"old has had no commit for 277 days.","cites":["{ID}"]}]}"#;
+
+#[test]
+fn a_streamed_answer_prints_exactly_what_a_whole_answer_would() {
+    let (s, id, _srv) = streaming_setup(ONE_GOOD, "stop");
+    let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert_eq!(
+        out,
+        format!("- old has had no commit for 277 days. [{id}]\n\nAnswered by qwen2.5:1.5b through Ollama on this machine; statements are checked against measured facts, this is a summary not advice.\n")
+    );
+}
+
+#[test]
+fn a_cut_off_answer_shows_its_finished_statements_and_says_so() {
+    let cut = r#"{"statements":[{"text":"old has had no commit for 277 days.","cites":["{ID}"]},{"text":"recent has"#;
+    let (s, id, _srv) = streaming_setup(cut, "length");
+    let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.starts_with(&format!("- old has had no commit for 277 days. [{id}]\n")), "{out}");
+    assert!(out.contains("Answered by qwen2.5:1.5b"));
+    assert!(!out.contains("recent has"));
+    assert!(err.contains("the model's answer was cut off; only its finished statements are shown."), "{err}");
+}
+
+#[test]
+fn a_cut_off_answer_with_nothing_finished_falls_back_to_the_facts() {
+    let (s, _, _srv) = streaming_setup(r#"{"statements":[{"text":"old has"#, "length");
+    let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    assert_eq!(c, 0);
+    assert!(out.starts_with("Measured facts:\n"));
+    assert!(err.contains("cut off"), "{err}");
+}
+
+#[test]
+fn on_a_terminal_the_answer_is_typed_but_the_text_is_identical() {
+    let (s, _, _srv) = streaming_setup(ONE_GOOD, "stop");
+    let (_, plain, _) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+
+    let (s, _, _srv) = streaming_setup(ONE_GOOD, "stop");
+    let mut env = s.env();
+    env.stdout_is_tty = true;
+    let t = std::time::Instant::now();
+    let (c, typed, err) = go(&["ask", "--root", &code_arg(&s)], &env);
+    let took = t.elapsed();
+    assert_eq!(c, 0, "{err}");
+    assert_eq!(typed, plain);
+    // Roughly 6 ms for each of the characters printed.
+    let chars = typed.chars().count() as u64;
+    assert!(took >= std::time::Duration::from_millis(chars * 4), "{took:?} for {chars} characters");
+}
+
+#[test]
+fn animation_can_be_turned_off_and_is_off_when_output_is_not_a_terminal() {
+    let (s, _, _srv) = streaming_setup(ONE_GOOD, "stop");
+    s.write_config(&format!(
+        "[ai]\nmodel = \"qwen2.5:1.5b\"\nollama_port = {}\ntimeout_secs = 5\n[ui]\nanimate = false\n",
+        _srv.addr.port()
+    ));
+    let mut env = s.env();
+    env.stdout_is_tty = true;
+    let t = std::time::Instant::now();
+    let (c, out, _) = go(&["ask", "--root", &code_arg(&s)], &env);
+    assert_eq!(c, 0);
+    assert!(out.contains("Answered by"));
+    assert!(t.elapsed() < std::time::Duration::from_millis(1500), "no typing delay when animate = false");
+}
+
+#[test]
+fn the_ui_animate_setting_is_shown_validated_and_defaults_on() {
+    let s = Sandbox::new();
+    let (_, out, _) = go(&["config"], &s.env());
+    assert!(out.contains("ui.animate:         true"), "{out}");
+    s.write_config("[ui]\nanimate = false\n");
+    let (c, out, _) = go(&["config"], &s.env());
+    assert_eq!(c, 0);
+    assert!(out.contains("ui.animate:         false"));
+    s.write_config("[ui]\nanimate = \"no\"\n");
+    let (c, _, err) = go(&["config"], &s.env());
+    assert_eq!(c, 1);
+    assert!(err.contains("true or false"), "{err}");
+}

@@ -297,3 +297,15 @@ fn github_unknown_keys_are_errors() {
     assert!(load("[github]\naccount = [\"x\"]\n").is_err());
     assert!(load("[ai]\naccounts = [\"x\"]\n").is_err());
 }
+
+#[test]
+fn ui_animate_defaults_on_and_needs_a_real_boolean() {
+    assert!(Config::default().ui.animate);
+    assert!(load("").unwrap().ui.animate);
+    assert!(!load("[ui]\nanimate = false\n").unwrap().ui.animate);
+    assert!(load("[ui]\nanimate = true\n").unwrap().ui.animate);
+    assert!(load("[ui]\nanimate = \"false\"\n").is_err());
+    assert!(load("[ui]\nanimate = 0\n").is_err());
+    // Other [ui] settings are unaffected.
+    assert_eq!(load("[ui]\nanimate = false\n").unwrap().ui.voice, Config::default().ui.voice);
+}
