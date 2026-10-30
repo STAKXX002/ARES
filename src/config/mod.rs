@@ -87,6 +87,9 @@ pub const MAX_AI_TIMEOUT_SECS: u64 = 900;
 pub struct UiConfig {
     /// Name of the voice used for human-readable output.
     pub voice: String,
+    /// Show answers statement by statement as they are verified, with a
+    /// typing effect, when printing to a terminal.
+    pub animate: bool,
 }
 
 impl Default for Config {
@@ -107,6 +110,7 @@ impl Default for Config {
             },
             ui: UiConfig {
                 voice: DEFAULT_VOICE.to_string(),
+                animate: true,
             },
             stale: StaleConfig { days: 90 },
             github: GithubConfig::default(),

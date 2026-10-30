@@ -143,6 +143,7 @@ impl Config {
                         want_int(e, MIN_AI_TIMEOUT_SECS as i64, MAX_AI_TIMEOUT_SECS as i64)? as u64
                 }
                 ("ai", "unload_after") => cfg.ai.unload_after = want_bool(e)?,
+                ("ui", "animate") => cfg.ui.animate = want_bool(e)?,
                 ("ui", "voice") => match &e.value {
                     Value::Str(s) if !s.is_empty() => cfg.ui.voice = s.clone(),
                     _ => return Err(cerr(e, "voice must be a non-empty string")),

@@ -38,6 +38,7 @@ impl Sandbox {
 
     fn env(&self) -> Env {
         Env {
+            stdout_is_tty: false,
             home: Some(self.home()),
             xdg_config_home: Some(self.xdg().to_string_lossy().into_owned()),
             xdg_data_home: Some(self.root.path().join("data").to_string_lossy().into_owned()),

@@ -35,6 +35,9 @@ pub struct Env {
     pub now_secs: u64,
     /// The GitHub CLI program. Always `gh` in real use; tests substitute a fake.
     pub gh_program: PathBuf,
+    /// Whether standard output is a terminal, where answers can be shown with
+    /// a typing effect.
+    pub stdout_is_tty: bool,
 }
 
 impl Env {
@@ -44,6 +47,7 @@ impl Env {
             xdg_config_home: env::var("XDG_CONFIG_HOME").ok(),
             xdg_data_home: env::var("XDG_DATA_HOME").ok(),
             cwd: env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
+            stdout_is_tty: std::io::IsTerminal::is_terminal(&std::io::stdout()),
             gh_program: PathBuf::from("gh"),
             now_secs: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -146,6 +150,7 @@ fn cmd_config(global: &Global, env: &Env, out: &mut dyn Write, err: &mut dyn Wri
     };
     let _ = writeln!(out, "config file:        {file}");
     let _ = writeln!(out, "ui.voice:           {}", cfg.ui.voice);
+    let _ = writeln!(out, "ui.animate:         {}", cfg.ui.animate);
     let _ = writeln!(out, "scan.roots:         {roots}");
     let _ = writeln!(out, "scan.max_depth:     {}", cfg.scan.max_depth);
     let _ = writeln!(out, "scan.exclude_dirs:  {}", cfg.scan.exclude_dirs.join(", "));
@@ -614,19 +619,37 @@ fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err:
         ollama.model(),
         p.cfg.ai.timeout_secs
     );
+    // Each statement is shown the moment it has been verified, while the
+    // model is still writing the rest.
+    let typing = if env.stdout_is_tty && p.cfg.ui.animate {
+        Some(TYPING_DELAY)
+    } else {
+        None
+    };
     let asked = Instant::now();
-    let result = ai_ask::ask(&payload.text, &facts, args.alias, args.show_rejected, &ollama);
+    let result = ai_ask::ask_with(&payload.text, &facts, args.alias, args.show_rejected, &ollama, &mut |c| {
+        if let Some(line) = ai_ask::render_statement(c, &facts, args.alias) {
+            type_out(out, &line, typing);
+        }
+    });
     let _ = writeln!(err, "ares: the model took {:.1}s.", asked.elapsed().as_secs_f64());
     match result {
-        Ok(ai_ask::Outcome::Answered { shown, rejected }) => {
-            let _ = write!(
-                out,
-                "{}",
-                ai_ask::render_answer(&shown, &rejected, &facts, args.alias, ollama.model())
-            );
+        Ok(ai_ask::Asked {
+            outcome: ai_ask::Outcome::Answered { shown, rejected },
+            streamed,
+            cut_off,
+        }) => {
+            if cut_off {
+                let _ = writeln!(err, "ares: the model's answer was cut off; only its finished statements are shown.");
+            }
+            let tail = ai_ask::render_tail(&shown, streamed, &rejected, &facts, args.alias, ollama.model());
+            type_out(out, &tail, typing);
             0
         }
-        Ok(ai_ask::Outcome::Unusable { reason, rejected }) => {
+        Ok(ai_ask::Asked {
+            outcome: ai_ask::Outcome::Unusable { reason, rejected },
+            ..
+        }) => {
             let _ = writeln!(err, "ares: the model's answer could not be used: {reason}.");
             if !rejected.is_empty() {
                 let _ = write!(err, "{}", ai_ask::render_rejections(&rejected, &facts, args.alias));
@@ -641,6 +664,29 @@ fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err:
             1
         }
     }
+}
+
+/// Delay between characters of a typed answer.
+const TYPING_DELAY: Duration = Duration::from_millis(6);
+
+/// Write `text`, one character at a time with a short pause when `delay` is
+/// set, so an answer looks like it is being written. Flushes as it goes so
+/// each piece appears at once.
+fn type_out(out: &mut dyn Write, text: &str, delay: Option<Duration>) {
+    match delay {
+        None => {
+            let _ = out.write_all(text.as_bytes());
+        }
+        Some(d) => {
+            let mut buf = [0u8; 4];
+            for ch in text.chars() {
+                let _ = out.write_all(ch.encode_utf8(&mut buf).as_bytes());
+                let _ = out.flush();
+                std::thread::sleep(d);
+            }
+        }
+    }
+    let _ = out.flush();
 }
 
 fn print_dry_run(args: &AskArgs, facts: &facts::Facts, payload: &payload::Payload, out: &mut dyn Write) {

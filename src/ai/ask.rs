@@ -47,7 +47,8 @@ pub struct Asked {
 }
 
 /// Send `prompt` to the model and check the reply against `facts`, without
-/// any live display. See [`ask_with`].
+/// any live display. See [`ask_with`]. A convenience for tests.
+#[cfg(test)]
 pub fn ask(
     prompt: &str,
     facts: &Facts,
@@ -243,7 +244,8 @@ pub fn render_tail(
 }
 
 /// The whole answer a person reads, when nothing was shown live. Real names
-/// are restored when `alias` was on.
+/// are restored when `alias` was on. A convenience for tests.
+#[cfg(test)]
 pub fn render_answer(shown: &[Checked], rejected: &[String], facts: &Facts, alias: bool, model: &str) -> String {
     render_tail(shown, 0, rejected, facts, alias, model)
 }
