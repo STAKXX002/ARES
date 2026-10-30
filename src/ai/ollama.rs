@@ -245,7 +245,9 @@ impl Ollama {
         }
     }
 
-    /// Send `prompt` and return the model's whole reply text.
+    /// Send `prompt` and return the model's whole reply text. A convenience
+    /// for tests; the program streams with [`Ollama::complete_stream`].
+    #[cfg(test)]
     pub fn complete(&self, prompt: &str) -> Result<String, BackendError> {
         let r = self.complete_stream(prompt, &mut |_| {})?;
         if r.truncated {
