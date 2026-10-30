@@ -10,6 +10,8 @@ pub mod ask;
 pub mod http;
 pub mod ollama;
 pub mod payload;
+#[allow(dead_code)]
+pub mod stream;
 
 #[cfg(test)]
 mod tests;
