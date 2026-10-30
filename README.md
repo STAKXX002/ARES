@@ -85,6 +85,7 @@ unload_after = false          # ask Ollama to free the model's memory after each
 
 [ui]
 voice = "plain"
+animate = true                # type answers out as they are verified, on a terminal
 ```
 
 Unknown keys are errors, so typos are caught rather than ignored. The
@@ -141,6 +142,13 @@ ares ask "what is neglected?" --model llama3.2:3b --alias --root ~/projects
 `--model` overrides `[ai] model` for one run. The question is the only
 positional argument, so paths go through `--root` (or `[scan] roots`).
 
+Answers appear while the model is still writing: each statement is shown the
+moment it has been checked, and on a terminal it is typed out a character at a
+time (`[ui] animate = false` turns the typing off). Only statements that have
+passed the checks are ever shown, so nothing unverified appears and then gets
+taken back. If the model is cut off at its length limit, the statements it had
+finished are still shown.
+
 What you get back is a short list of statements, each followed by the fact
 ids it rests on:
 
@@ -180,6 +188,11 @@ The first question after Ollama starts can be slow while the model loads.
 `unload_after = true` frees the model's memory after every answer (which makes
 every question pay the loading time again). `--online` adds a few GitHub
 requests per repository, so leave it off when you only want a quick local answer.
+
+The wait before the first statement is the model reading the facts and writing
+its first sentence, which is the part a faster model or a GPU speeds up. A model
+cannot be made faster by fine-tuning it for this; a smaller or more heavily
+quantized model, or one running on a GPU, is faster, at some cost in quality.
 
 If many statements are rejected, try a larger model (`ollama pull qwen2.5:3b`,
 then `--model qwen2.5:3b`) and use `--show-rejected` to see what it said.

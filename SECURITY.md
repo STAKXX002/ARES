@@ -112,6 +112,9 @@ sends nothing.
   or repository names, and are marked as inferred. Anything else is dropped
   and counted. If nothing verifies, the measured facts are printed instead.
   Control characters are stripped from model text before it is printed.
+  Replies are read as they stream in, but each statement is checked the
+  moment it is complete and only then shown, so unverified text is never
+  displayed, even briefly.
 - **Nothing is written or run.** `ares ask` writes nothing, including to
   ARES's own database, and does not execute model output.
 
