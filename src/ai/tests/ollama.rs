@@ -223,3 +223,132 @@ fn only_the_loopback_port_is_ever_used() {
     Ollama::new(settings(port)).unwrap().complete("p").unwrap();
     assert!(srv.addr.ip().is_loopback());
 }
+
+// ---- streaming ----
+
+/// Ollama's real framing: one JSON object per line, one line per chunk.
+fn ndjson(tokens: &[&str], done_reason: &str) -> Behavior {
+    let mut lines: Vec<String> = tokens
+        .iter()
+        .map(|t| serde_json::json!({"model": "m", "response": t, "done": false}).to_string() + "\n")
+        .collect();
+    lines.push(serde_json::json!({"model": "m", "response": "", "done": true, "done_reason": done_reason}).to_string() + "\n");
+    let mut out = b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    for l in &lines {
+        out.extend_from_slice(format!("{:x}\r\n{l}\r\n", l.len()).as_bytes());
+    }
+    out.extend_from_slice(b"0\r\n\r\n");
+    Behavior::Raw(out)
+}
+
+#[test]
+fn tokens_reach_the_callback_in_order_and_add_up_to_the_reply() {
+    let (_srv, port) = server(vec![ndjson(&["{\"state", "ments\":[", "]}"], "stop")]);
+    let mut seen: Vec<String> = Vec::new();
+    let reply = Ollama::new(settings(port))
+        .unwrap()
+        .complete_stream("P", &mut |t| seen.push(t.to_string()))
+        .unwrap();
+    assert_eq!(seen, vec!["{\"state", "ments\":[", "]}"]);
+    assert_eq!(reply, Reply { text: "{\"statements\":[]}".into(), truncated: false });
+}
+
+#[test]
+fn the_request_asks_for_a_stream() {
+    let (srv, port) = server(vec![ndjson(&["{}"], "stop")]);
+    Ollama::new(settings(port)).unwrap().complete("P").unwrap();
+    assert_eq!(body_of(&srv.requests()[0])["stream"], true);
+}
+
+#[test]
+fn a_reply_cut_off_at_the_limit_keeps_what_was_written() {
+    let (_srv, port) = server(vec![ndjson(&["{\"statements\":[{\"text\":\"a\",", "\"cites\":[\"F1\"]},"], "length")]);
+    let o = Ollama::new(settings(port)).unwrap();
+    let reply = o.complete_stream("P", &mut |_| {}).unwrap();
+    assert!(reply.truncated);
+    assert!(reply.text.contains("\"cites\":[\"F1\"]"));
+
+    // The simple call still reports truncation as an error.
+    let (_srv, port) = server(vec![ndjson(&["{\"statem"], "length")]);
+    assert_eq!(Ollama::new(settings(port)).unwrap().complete("P").unwrap_err(), BackendError::Truncated);
+}
+
+#[test]
+fn an_error_line_inside_the_stream_is_reported_with_the_text_so_far() {
+    let mut raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    for l in ["{\"response\":\"{\\\"sta\",\"done\":false}\n", "{\"error\":\"model runner has unexpectedly stopped\"}\n"] {
+        raw.extend_from_slice(format!("{:x}\r\n{l}\r\n", l.len()).as_bytes());
+    }
+    raw.extend_from_slice(b"0\r\n\r\n");
+    let (_srv, port) = server(vec![Behavior::Raw(raw)]);
+    let mut seen = String::new();
+    let e = Ollama::new(settings(port)).unwrap().complete_stream("P", &mut |t| seen.push_str(t)).unwrap_err();
+    assert!(matches!(e, BackendError::Failed(m) if m.contains("unexpectedly stopped")));
+    assert_eq!(seen, "{\"sta");
+}
+
+#[test]
+fn a_stream_that_dies_midway_is_a_bad_response_not_a_short_answer() {
+    let mut raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    let l = "{\"response\":\"{\\\"sta\",\"done\":false}\n";
+    raw.extend_from_slice(format!("{:x}\r\n{l}\r\n", l.len()).as_bytes());
+    let (_srv, port) = server(vec![Behavior::Raw(raw)]);
+    let e = Ollama::new(settings(port)).unwrap().complete("P").unwrap_err();
+    assert!(matches!(&e, BackendError::BadResponse(m) if m.contains("ended early")), "{e:?}");
+}
+
+#[test]
+fn a_last_line_without_a_newline_and_odd_lines_are_handled() {
+    // A server that ignores `stream` and sends one JSON object, no newline.
+    let (_srv, port) = server(vec![ok(r#"{"response":"whole","done":true}"#)]);
+    assert_eq!(Ollama::new(settings(port)).unwrap().complete("P").unwrap(), "whole");
+
+    // Blank lines are skipped, and a stream with no text at all is an error.
+    let (_srv, port) = server(vec![ok("\n\n{\"done\":true}\n")]);
+    let e = Ollama::new(settings(port)).unwrap().complete("P").unwrap_err();
+    assert_eq!(e, BackendError::BadResponse("the reply has no text".into()));
+}
+
+#[test]
+fn an_older_server_is_asked_again_for_plain_json_even_when_streaming() {
+    let (srv, port) = server(vec![
+        failure(400, r#"{"error":"invalid format: expected \"json\""}"#),
+        ndjson(&["{}"], "stop"),
+    ]);
+    let o = Ollama::new(settings(port)).unwrap();
+    assert_eq!(o.complete("P").unwrap(), "{}");
+    let reqs = srv.requests();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(body_of(&reqs[1])["format"], "json");
+}
+
+#[test]
+fn a_slow_model_delivers_its_first_token_before_it_finishes() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 65536];
+        let _ = conn.read(&mut buf);
+        conn.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+        let first = "{\"response\":\"A\",\"done\":false}\n";
+        conn.write_all(format!("{:x}\r\n{first}\r\n", first.len()).as_bytes()).unwrap();
+        conn.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        let last = "{\"response\":\"B\",\"done\":true,\"done_reason\":\"stop\"}\n";
+        conn.write_all(format!("{:x}\r\n{last}\r\n0\r\n\r\n", last.len()).as_bytes()).unwrap();
+    });
+    let t0 = Instant::now();
+    let mut first_at = None;
+    let reply = Ollama::new(settings(port))
+        .unwrap()
+        .complete_stream("P", &mut |t| {
+            if t == "A" {
+                first_at = Some(t0.elapsed());
+            }
+        })
+        .unwrap();
+    assert_eq!(reply.text, "AB");
+    assert!(first_at.unwrap() < Duration::from_millis(300));
+}

@@ -176,3 +176,152 @@ fn an_http_error_describes_itself_without_hiding_the_detail() {
     let e = HttpError::Connect(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused"));
     assert!(e.to_string().contains("refused"));
 }
+
+// ---- streaming ----
+
+use crate::ai::http::post_json_stream;
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
+
+fn chunked(status: u16, parts: &[&str]) -> Vec<u8> {
+    let mut out = format!("HTTP/1.1 {status} X\r\nTransfer-Encoding: chunked\r\n\r\n").into_bytes();
+    for p in parts {
+        out.extend_from_slice(format!("{:x}\r\n{p}\r\n", p.len()).as_bytes());
+    }
+    out.extend_from_slice(b"0\r\n\r\n");
+    out
+}
+
+/// Collect what a streaming call delivers: (status, pieces).
+fn stream(addr: SocketAddr, limit: usize) -> (Result<u16, HttpError>, Vec<String>) {
+    let mut pieces = Vec::new();
+    let r = post_json_stream(addr, "/x", "{}", Duration::from_secs(5), limit, &mut |st, b| {
+        assert!(!b.is_empty(), "empty pieces are never delivered");
+        let _ = st;
+        pieces.push(String::from_utf8_lossy(b).into_owned());
+    });
+    (r, pieces)
+}
+
+#[test]
+fn a_chunked_body_arrives_piece_by_piece() {
+    let srv = FakeHttp::serve(vec![Behavior::Raw(chunked(200, &["one\n", "two\n", "three\n"]))]);
+    let (r, pieces) = stream(srv.addr, 1 << 20);
+    assert_eq!(r.unwrap(), 200);
+    assert_eq!(pieces.concat(), "one\ntwo\nthree\n");
+}
+
+#[test]
+fn a_slow_trickle_is_decoded_the_same_way() {
+    let bytes = chunked(200, &["hello ", "streaming ", "world"]);
+    let srv = FakeHttp::serve(vec![Behavior::Dribble(bytes, 3, Duration::from_millis(2))]);
+    let (r, pieces) = stream(srv.addr, 1 << 20);
+    assert_eq!(r.unwrap(), 200);
+    assert_eq!(pieces.concat(), "hello streaming world");
+    assert!(pieces.len() > 3, "data is delivered as it arrives, not at the end: {pieces:?}");
+}
+
+#[test]
+fn the_first_piece_arrives_before_the_response_is_finished() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = conn.read(&mut buf);
+        conn.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nfirst\n\r\n").unwrap();
+        conn.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        conn.write_all(b"7\r\nsecond\n\r\n0\r\n\r\n").unwrap();
+    });
+    let stamps: Arc<Mutex<Vec<(String, Instant)>>> = Arc::default();
+    let sink = stamps.clone();
+    let t0 = Instant::now();
+    let r = post_json_stream(addr, "/x", "{}", Duration::from_secs(5), 1 << 20, &mut |_, b| {
+        sink.lock().unwrap().push((String::from_utf8_lossy(b).into_owned(), Instant::now()));
+    });
+    assert_eq!(r.unwrap(), 200);
+    let got = stamps.lock().unwrap();
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[0].0, "first\n");
+    assert!(got[0].1 - t0 < Duration::from_millis(300), "first piece was held back");
+    assert!(got[1].1 - got[0].1 >= Duration::from_millis(300), "second piece came after the pause");
+}
+
+#[test]
+fn content_length_and_until_close_bodies_stream_too() {
+    let srv = FakeHttp::serve(vec![Behavior::Raw(http_response(200, "plain body"))]);
+    let (r, pieces) = stream(srv.addr, 1 << 20);
+    assert_eq!((r.unwrap(), pieces.concat()), (200, "plain body".to_string()));
+
+    let srv = FakeHttp::serve(vec![Behavior::Raw(b"HTTP/1.1 200 OK\r\n\r\nuntil close".to_vec())]);
+    let (r, pieces) = stream(srv.addr, 1 << 20);
+    assert_eq!((r.unwrap(), pieces.concat()), (200, "until close".to_string()));
+
+    // An empty body is fine and delivers nothing.
+    let srv = FakeHttp::serve(vec![Behavior::Raw(http_response(204, ""))]);
+    let (r, pieces) = stream(srv.addr, 1 << 20);
+    assert_eq!(r.unwrap(), 204);
+    assert!(pieces.is_empty());
+}
+
+#[test]
+fn the_status_comes_with_every_piece() {
+    let srv = FakeHttp::serve(vec![Behavior::Raw(chunked(404, &["{\"error\":\"nope\"}"]))]);
+    let mut seen = Vec::new();
+    let r = post_json_stream(srv.addr, "/x", "{}", Duration::from_secs(5), 1 << 20, &mut |st, _| seen.push(st));
+    assert_eq!(r.unwrap(), 404);
+    assert_eq!(seen, vec![404]);
+}
+
+#[test]
+fn a_body_that_ends_early_is_an_error_not_a_short_success() {
+    let mut cut = chunked(200, &["abc"]);
+    cut.truncate(cut.len() - 5); // drop the terminating zero chunk
+    let srv = FakeHttp::serve(vec![Behavior::Raw(cut)]);
+    let (r, pieces) = stream(srv.addr, 1 << 20);
+    assert!(matches!(r, Err(HttpError::Malformed(m)) if m.contains("ended early")));
+    assert_eq!(pieces.concat(), "abc", "what arrived before the cut is still delivered");
+
+    let srv = FakeHttp::serve(vec![Behavior::Raw(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nshort".to_vec())]);
+    let (r, _) = stream(srv.addr, 1 << 20);
+    assert!(matches!(r, Err(HttpError::Malformed(_))));
+
+    let srv = FakeHttp::serve(vec![Behavior::Raw(b"HTTP/1.1 200 OK\r\nTransfer-Enc".to_vec())]);
+    let (r, _) = stream(srv.addr, 1 << 20);
+    assert!(matches!(r, Err(HttpError::Malformed(_))));
+}
+
+#[test]
+fn bad_framing_is_rejected() {
+    for raw in [
+        &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nabc\r\n0\r\n\r\n"[..],
+        &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcXX0\r\n\r\n"[..],
+        &b"HTTP/1.0 nope\r\n\r\n"[..],
+        &b"SMTP/1.1 200 OK\r\n\r\nx"[..],
+        &b"HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\n"[..],
+    ] {
+        let srv = FakeHttp::serve(vec![Behavior::Raw(raw.to_vec())]);
+        let (r, _) = stream(srv.addr, 1 << 20);
+        assert!(matches!(r, Err(HttpError::Malformed(_))), "{:?}: {r:?}", String::from_utf8_lossy(raw));
+    }
+}
+
+#[test]
+fn streaming_keeps_the_deadline_the_size_cap_and_the_loopback_rule() {
+    let srv = FakeHttp::serve(vec![Behavior::Hang]);
+    let t = Instant::now();
+    let r = post_json_stream(srv.addr, "/x", "{}", Duration::from_millis(300), 1 << 20, &mut |_, _| {});
+    assert!(matches!(r, Err(HttpError::Timeout)));
+    assert!(t.elapsed() < Duration::from_secs(3));
+
+    let srv = FakeHttp::serve(vec![Behavior::Raw(chunked(200, &[&"x".repeat(5000)]))]);
+    let (r, _) = stream(srv.addr, 1000);
+    assert!(matches!(r, Err(HttpError::TooLarge)));
+
+    let remote: SocketAddr = "203.0.113.5:11434".parse().unwrap();
+    let r = post_json_stream(remote, "/x", "{}", Duration::from_secs(1), 1000, &mut |_, _| panic!("sent"));
+    assert!(matches!(r, Err(HttpError::NotLoopback)));
+    let r = post_json_stream(srv.addr, "no-slash", "{}", Duration::from_secs(1), 1000, &mut |_, _| {});
+    assert!(matches!(r, Err(HttpError::InvalidRequest(_))));
+}
