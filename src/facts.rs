@@ -331,7 +331,7 @@ pub fn build_with(
                 Some(i),
                 "is a clone of a project that belongs to a different GitHub account, so its quiet time and GitHub activity are not reported.".to_string(),
             ));
-        } else if let Some(Some(result)) = online.map(|o| o.get(i)).flatten() {
+        } else if let Some(Some(result)) = online.and_then(|o| o.get(i)) {
             online_facts(i, result, &mut raw);
         }
     }
