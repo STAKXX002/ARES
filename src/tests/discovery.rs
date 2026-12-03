@@ -124,7 +124,7 @@ fn overlapping_roots_are_deduplicated() {
 fn missing_root_is_recorded_as_error_not_panic() {
     let t = TempDir::new();
     let gone = t.path().join("nope");
-    let d = discover(&[gone.clone()], &Options::default());
+    let d = discover(std::slice::from_ref(&gone), &Options::default());
     assert!(d.repos.is_empty());
     assert_eq!(d.errors.len(), 1);
     assert_eq!(d.errors[0].0, gone);
