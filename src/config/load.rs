@@ -70,7 +70,7 @@ fn want_bool(entry: &Entry) -> Result<bool, ConfigError> {
     }
 }
 
-fn want_str_array<'a>(entry: &'a Entry) -> Result<&'a Vec<String>, ConfigError> {
+fn want_str_array(entry: &Entry) -> Result<&Vec<String>, ConfigError> {
     match &entry.value {
         Value::StrArray(v) => Ok(v),
         _ => Err(cerr(
