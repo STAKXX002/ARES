@@ -16,6 +16,7 @@ use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
 #[derive(Debug)]
 pub struct Response {
     pub status: u16,
