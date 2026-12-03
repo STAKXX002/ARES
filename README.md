@@ -345,6 +345,31 @@ peak memory. Numbers depend on your machine, so measure locally. Most of
 the time is spent starting one `git` process per repository, which is why
 `max_parallel` helps.
 
+## Development
+
+Requires Rust 1.75 or newer (`rust-version = "1.75"` in `Cargo.toml`), `git`,
+and a C compiler such as `gcc`.
+
+```bash
+cargo build
+cargo test
+```
+
+The test suite creates throwaway repositories in temporary directories and uses
+local fakes for `gh` and Ollama, so it requires no network access.
+
+Before committing, run the checks that CI enforces on `ubuntu-latest`
+([.github/workflows/ci.yml](.github/workflows/ci.yml)):
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+CI also builds and runs `cargo test` on the minimum supported Rust version
+(1.75.0) and runs `cargo audit` as a non-blocking check.
+
 ## Roadmap
 
 - [ ] Phase 1: core
