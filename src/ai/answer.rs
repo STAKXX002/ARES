@@ -127,14 +127,8 @@ fn whole_word_spans(text: &str, name: &str) -> Vec<(usize, usize)> {
     while let Some(pos) = text[from..].find(name) {
         let start = from + pos;
         let end = start + name.len();
-        let before_ok = text[..start]
-            .chars()
-            .next_back()
-            .map_or(true, |c| !is_word_char(c));
-        let after_ok = text[end..]
-            .chars()
-            .next()
-            .map_or(true, |c| !is_word_char(c));
+        let before_ok = !text[..start].chars().next_back().is_some_and(is_word_char);
+        let after_ok = !text[end..].chars().next().is_some_and(is_word_char);
         if before_ok && after_ok {
             spans.push((start, end));
         }

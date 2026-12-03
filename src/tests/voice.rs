@@ -294,10 +294,16 @@ fn all_wording_is_plain_ascii() {
         for seed in 0..64 {
             for s in &sums {
                 assert!(v.headline(s, seed).is_ascii());
-                assert!(v.footer(s, seed).map_or(true, |t| t.is_ascii()));
+                if let Some(t) = v.footer(s, seed) {
+                    assert!(t.is_ascii());
+                }
             }
-            assert!(v.repo_note(&big, seed).map_or(true, |t| t.is_ascii()));
-            assert!(v.repo_note(&ahead, seed).map_or(true, |t| t.is_ascii()));
+            if let Some(t) = v.repo_note(&big, seed) {
+                assert!(t.is_ascii());
+            }
+            if let Some(t) = v.repo_note(&ahead, seed) {
+                assert!(t.is_ascii());
+            }
         }
     }
 }

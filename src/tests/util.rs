@@ -225,7 +225,7 @@ impl FakeHttp {
                             .unwrap_or(0);
                         want = Some(end + 4 + len);
                     }
-                    if want.map_or(false, |w| buf.len() >= w) {
+                    if want.is_some_and(|w| buf.len() >= w) {
                         break;
                     }
                     match stream.read(&mut chunk) {

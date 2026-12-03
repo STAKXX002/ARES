@@ -247,7 +247,7 @@ pub fn github_online(
         let with_prs = ok.iter().filter(|a| a.open_prs > 0).count();
         let stale = ok
             .iter()
-            .filter(|a| a.sync.as_ref().map_or(false, SyncState::needs_fetch))
+            .filter(|a| a.sync.as_ref().is_some_and(SyncState::needs_fetch))
             .count();
         let mut line = format!(
             "Checked {checked} on GitHub: {failing} with failing CI, {with_prs} with open pull requests"
