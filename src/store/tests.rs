@@ -77,7 +77,19 @@ fn latest_scan_returns_the_newest() {
 fn snapshot_fields_round_trip() {
     let mut s = Store::open_in_memory().unwrap();
     let rec = s.record_scan(5, &[ok("proj", 6, Some(3))]).unwrap();
-    let row: (String, String, Option<String>, Option<String>, i64, i64, i64, i64, i64, i64) = s
+    type SnapshotRow = (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+    );
+    let row: SnapshotRow = s
         .conn
         .query_row(
             "SELECT path, name, error, upstream, ahead, behind, staged, unstaged, untracked, changed_files
