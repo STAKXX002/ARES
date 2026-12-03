@@ -79,7 +79,10 @@ pub enum SyncState {
 impl SyncState {
     /// True when a `git fetch` would bring in something new.
     pub fn needs_fetch(&self) -> bool {
-        matches!(self, SyncState::FetchNeeded { .. } | SyncState::Diverged { .. })
+        matches!(
+            self,
+            SyncState::FetchNeeded { .. } | SyncState::Diverged { .. }
+        )
     }
 }
 
@@ -193,10 +196,18 @@ pub fn parse_compare(text: &str) -> Result<SyncState, String> {
     let (ahead_by, behind_by) = (count("ahead_by")?, count("behind_by")?);
     match status {
         "identical" => Ok(SyncState::Current),
-        "ahead" => Ok(SyncState::FetchNeeded { new_commits: ahead_by }),
+        "ahead" => Ok(SyncState::FetchNeeded {
+            new_commits: ahead_by,
+        }),
         "behind" => Ok(SyncState::RemoteBehind { by: behind_by }),
-        "diverged" => Ok(SyncState::Diverged { ahead_by, behind_by }),
-        other => Err(format!("unexpected response: compare status {:?}", bounded(other))),
+        "diverged" => Ok(SyncState::Diverged {
+            ahead_by,
+            behind_by,
+        }),
+        other => Err(format!(
+            "unexpected response: compare status {:?}",
+            bounded(other)
+        )),
     }
 }
 

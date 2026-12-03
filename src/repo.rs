@@ -3,8 +3,8 @@
 //! Everything here comes from git output, never from inference.
 
 use crate::git::runner::{self, Query, RunError};
-use crate::github::{self, RepoRef};
 use crate::git::status::{self, Status};
+use crate::github::{self, RepoRef};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -242,7 +242,11 @@ pub struct RemoteReport {
 }
 
 /// Look up the remote of every repository, in input order.
-pub fn remote_reports(paths: &[PathBuf], timeout: Duration, max_parallel: usize) -> Vec<RemoteReport> {
+pub fn remote_reports(
+    paths: &[PathBuf],
+    timeout: Duration,
+    max_parallel: usize,
+) -> Vec<RemoteReport> {
     inspect_remotes(paths, timeout, max_parallel)
         .into_iter()
         .zip(paths)

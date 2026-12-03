@@ -92,7 +92,10 @@ fn an_unknown_upstream_counts_as_nothing_unpushed() {
 
 #[test]
 fn repositories_without_commits_are_reported_separately() {
-    let input = vec![(repo("fresh", 2, None), Ok(None)), (repo("old", 0, None), ago(200))];
+    let input = vec![
+        (repo("fresh", 2, None), Ok(None)),
+        (repo("old", 0, None), ago(200)),
+    ];
     let r = classify(&input, NOW, 90);
     assert_eq!(r.no_commits, vec!["fresh"]);
     assert_eq!(r.inactive.len(), 1);
@@ -118,7 +121,11 @@ fn unreadable_state_or_history_is_reported_not_guessed() {
 
 #[test]
 fn a_commit_dated_in_the_future_is_not_stale_and_does_not_underflow() {
-    let r = classify(&[(repo("future", 0, None), Ok(Some(NOW + 10 * DAY)))], NOW, 1);
+    let r = classify(
+        &[(repo("future", 0, None), Ok(Some(NOW + 10 * DAY)))],
+        NOW,
+        1,
+    );
     assert!(r.inactive.is_empty());
     assert_eq!(r.active(), 1);
 }
@@ -139,5 +146,8 @@ fn the_buckets_always_add_up_to_the_total() {
         (repo("d", 0, None), Err("x".into())),
     ];
     let r = classify(&input, NOW, 90);
-    assert_eq!(r.active() + r.inactive.len() + r.no_commits.len() + r.unreadable.len(), r.total);
+    assert_eq!(
+        r.active() + r.inactive.len() + r.no_commits.len() + r.unreadable.len(),
+        r.total
+    );
 }

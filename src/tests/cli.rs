@@ -52,7 +52,11 @@ fn repos_roots_from_flag_equals_form_and_positional() {
         Command::Repos(r) => {
             assert_eq!(
                 r.roots,
-                vec![PathBuf::from("/a"), PathBuf::from("/b"), PathBuf::from("/c")]
+                vec![
+                    PathBuf::from("/a"),
+                    PathBuf::from("/b"),
+                    PathBuf::from("/c")
+                ]
             );
             assert!(r.dirty_only);
         }
@@ -182,7 +186,10 @@ fn online_is_accepted_only_by_github() {
         other => panic!("{other:?}"),
     }
     for c in ["repos", "status", "scan"] {
-        assert!(err(&format!("{c} --online")).contains("unknown option '--online'"), "{c}");
+        assert!(
+            err(&format!("{c} --online")).contains("unknown option '--online'"),
+            "{c}"
+        );
     }
 }
 
@@ -215,8 +222,13 @@ fn stale_command_takes_days_and_roots() {
 #[test]
 fn stale_days_must_be_a_sensible_whole_number() {
     for bad in ["0", "3651", "-5", "abc", "1.5", "", "99999999999999999999"] {
-        let e = parse(&["stale".to_string(), format!("--days={bad}")]).unwrap_err().0;
-        assert!(e.contains("--days must be a whole number from 1 to 3650"), "{bad:?}: {e}");
+        let e = parse(&["stale".to_string(), format!("--days={bad}")])
+            .unwrap_err()
+            .0;
+        assert!(
+            e.contains("--days must be a whole number from 1 to 3650"),
+            "{bad:?}: {e}"
+        );
     }
     assert!(err("stale --days").contains("--days needs a value"));
     assert!(parse(&["stale".to_string(), "--days=1".to_string()]).is_ok());
@@ -226,7 +238,10 @@ fn stale_days_must_be_a_sensible_whole_number() {
 #[test]
 fn days_is_only_accepted_by_stale() {
     for c in ["repos", "status", "scan", "github"] {
-        assert!(err(&format!("{c} --days 5")).contains("unknown option '--days'"), "{c}");
+        assert!(
+            err(&format!("{c} --days 5")).contains("unknown option '--days'"),
+            "{c}"
+        );
     }
 }
 
@@ -300,7 +315,11 @@ fn help_lists_ask_with_its_model_flag_and_dry_run() {
 
 #[test]
 fn ask_model_flag_takes_a_name_in_either_form() {
-    for line in ["ask --model qwen2.5:1.5b", "ask --model=qwen2.5:1.5b", "ask hello --model qwen2.5:1.5b"] {
+    for line in [
+        "ask --model qwen2.5:1.5b",
+        "ask --model=qwen2.5:1.5b",
+        "ask hello --model qwen2.5:1.5b",
+    ] {
         match cmd(line) {
             Command::Ask(a) => assert_eq!(a.model.as_deref(), Some("qwen2.5:1.5b"), "{line}"),
             other => panic!("{other:?}"),

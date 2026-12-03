@@ -25,7 +25,10 @@ fn a_program_that_hangs_is_killed_at_the_timeout() {
         Err(ProcError::Timeout(d)) => assert_eq!(d, Duration::from_millis(200)),
         other => panic!("expected a timeout, got {other:?}"),
     }
-    assert!(start.elapsed() < Duration::from_secs(5), "the child must be killed promptly");
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "the child must be killed promptly"
+    );
 }
 
 #[test]
@@ -95,7 +98,11 @@ fn grandchildren_are_killed_with_the_child_on_timeout() {
     let start = Instant::now();
     let r = run_capture(sh("sleep 30 & sleep 30"), Duration::from_millis(200), 1024);
     assert!(matches!(r, Err(ProcError::Timeout(_))), "{r:?}");
-    assert!(start.elapsed() < Duration::from_secs(5), "took {:?}", start.elapsed());
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        start.elapsed()
+    );
 }
 
 #[test]
@@ -104,7 +111,11 @@ fn a_leftover_background_process_cannot_hold_the_call_open() {
     let start = Instant::now();
     let r = run_capture(sh("sleep 30 & echo hi"), Duration::from_millis(300), 1024);
     assert!(matches!(r, Err(ProcError::Timeout(_))), "{r:?}");
-    assert!(start.elapsed() < Duration::from_secs(5), "took {:?}", start.elapsed());
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        start.elapsed()
+    );
 }
 
 #[test]

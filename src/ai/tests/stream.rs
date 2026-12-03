@@ -27,7 +27,11 @@ fn a_statement_is_handed_over_the_moment_it_closes() {
     let first = s.push("}");
     assert_eq!(first, vec![expected()[0].clone()]);
     assert!(s.push(",{\"text\":\"ARES has").is_empty());
-    assert_eq!(s.push(" 10 commits not yet pushed.\",\"cites\":[\"F4\",\"F5\"]}").len(), 1);
+    assert_eq!(
+        s.push(" 10 commits not yet pushed.\",\"cites\":[\"F4\",\"F5\"]}")
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -65,7 +69,10 @@ fn prose_and_code_fences_around_the_json_are_ignored() {
 #[test]
 fn only_the_statements_array_counts() {
     let reply = r#"{"notes":[{"text":"not a statement","cites":["F1"]}],"statements":[{"text":"real","cites":["F2"]}],"more":[{"x":1}]}"#;
-    assert_eq!(all(&[reply]), vec![r#"{"text":"real","cites":["F2"]}"#.to_string()]);
+    assert_eq!(
+        all(&[reply]),
+        vec![r#"{"text":"real","cites":["F2"]}"#.to_string()]
+    );
 }
 
 #[test]
@@ -110,7 +117,13 @@ fn unicode_survives_and_a_runaway_object_is_dropped() {
     let got = all(&[reply]);
     assert!(got[0].contains("日本"));
 
-    let huge = format!(r#"{{"statements":[{{"text":"{}","cites":["F1"]}},{{"text":"ok","cites":["F2"]}}]}}"#, "x".repeat(20_000));
+    let huge = format!(
+        r#"{{"statements":[{{"text":"{}","cites":["F1"]}},{{"text":"ok","cites":["F2"]}}]}}"#,
+        "x".repeat(20_000)
+    );
     let got = all(&[&huge]);
-    assert!(got.iter().all(|g| g.len() < 9000), "the oversized object is not kept");
+    assert!(
+        got.iter().all(|g| g.len() < 9000),
+        "the oversized object is not kept"
+    );
 }

@@ -47,7 +47,10 @@ pub struct Checked {
 }
 
 fn tidy(s: &str, max: usize) -> String {
-    let flat: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let flat: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
     flat.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -124,8 +127,14 @@ fn whole_word_spans(text: &str, name: &str) -> Vec<(usize, usize)> {
     while let Some(pos) = text[from..].find(name) {
         let start = from + pos;
         let end = start + name.len();
-        let before_ok = text[..start].chars().next_back().map_or(true, |c| !is_word_char(c));
-        let after_ok = text[end..].chars().next().map_or(true, |c| !is_word_char(c));
+        let before_ok = text[..start]
+            .chars()
+            .next_back()
+            .map_or(true, |c| !is_word_char(c));
+        let after_ok = text[end..]
+            .chars()
+            .next()
+            .map_or(true, |c| !is_word_char(c));
         if before_ok && after_ok {
             spans.push((start, end));
         }
@@ -179,7 +188,13 @@ fn numbers_in(text: &str) -> Vec<String> {
 
 fn shown_names(facts: &Facts, alias: bool) -> Vec<String> {
     (0..facts.names.len())
-        .map(|i| if alias { format!("R{}", i + 1) } else { facts.names[i].clone() })
+        .map(|i| {
+            if alias {
+                format!("R{}", i + 1)
+            } else {
+                facts.names[i].clone()
+            }
+        })
         .collect()
 }
 
@@ -212,7 +227,9 @@ fn verdict_for(s: &Statement, facts: &Facts, names: &[String]) -> Verdict {
     for label in &s.cites {
         match facts.find(label) {
             Some(f) => cited.push(f),
-            None => return Verdict::Rejected(format!("cited {label}, which is not one of the facts")),
+            None => {
+                return Verdict::Rejected(format!("cited {label}, which is not one of the facts"))
+            }
         }
     }
 
@@ -230,10 +247,15 @@ fn verdict_for(s: &Statement, facts: &Facts, names: &[String]) -> Verdict {
     // Wrong-repository claims are reported before number mismatches: they are
     // the more useful reason, and repository aliases contain digits.
     if let Some(&i) = named.iter().find(|i| !covered.contains(i)) {
-        return Verdict::Rejected(format!("mentioned {}, which the cited facts do not cover", names[i]));
+        return Verdict::Rejected(format!(
+            "mentioned {}, which the cited facts do not cover",
+            names[i]
+        ));
     }
     if let Some(n) = numbers.iter().find(|n| !allowed.contains(*n)) {
-        return Verdict::Rejected(format!("mentioned the number {n}, which is not in the cited facts"));
+        return Verdict::Rejected(format!(
+            "mentioned the number {n}, which is not in the cited facts"
+        ));
     }
     Verdict::Verified
 }

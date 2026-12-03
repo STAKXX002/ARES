@@ -110,7 +110,10 @@ impl Query<'_> {
     pub fn endpoint(&self) -> Result<String, GhError> {
         match self {
             Query::Repo(r) => checked_repo(r),
-            Query::OpenPulls(r) => Ok(format!("{}/pulls?state=open&per_page=100", checked_repo(r)?)),
+            Query::OpenPulls(r) => Ok(format!(
+                "{}/pulls?state=open&per_page=100",
+                checked_repo(r)?
+            )),
             Query::LatestRun { repo, branch } => {
                 let mut path = format!(
                     "{}/actions/runs?per_page=1&exclude_pull_requests=true",
@@ -118,7 +121,9 @@ impl Query<'_> {
                 );
                 if let Some(b) = branch {
                     if !branch_ok(b) {
-                        return Err(GhError::InvalidArgument(format!("branch name {b:?} is not valid")));
+                        return Err(GhError::InvalidArgument(format!(
+                            "branch name {b:?} is not valid"
+                        )));
                     }
                     path.push_str("&branch=");
                     path.push_str(b);
@@ -127,12 +132,21 @@ impl Query<'_> {
             }
             Query::Compare { repo, base, head } => {
                 if !crate::git::is_object_id(base) {
-                    return Err(GhError::InvalidArgument(format!("commit id {base:?} is not valid")));
+                    return Err(GhError::InvalidArgument(format!(
+                        "commit id {base:?} is not valid"
+                    )));
                 }
                 if !branch_ok(head) {
-                    return Err(GhError::InvalidArgument(format!("branch name {head:?} is not valid")));
+                    return Err(GhError::InvalidArgument(format!(
+                        "branch name {head:?} is not valid"
+                    )));
                 }
-                Ok(format!("{}/compare/{}...{}?per_page=1", checked_repo(repo)?, base, head))
+                Ok(format!(
+                    "{}/compare/{}...{}?per_page=1",
+                    checked_repo(repo)?,
+                    base,
+                    head
+                ))
             }
         }
     }
@@ -176,18 +190,24 @@ fn run_limited(
     max_output: usize,
 ) -> Result<String, GhError> {
     let endpoint = query.endpoint()?;
-    let captured = proc::run_capture(command(program, &endpoint), timeout, max_output).map_err(|e| match e {
-        ProcError::Spawn(e) => GhError::NotInstalled(e),
-        ProcError::Io(e) => GhError::Io(e),
-        ProcError::Timeout(d) => GhError::Timeout(d),
-        ProcError::OutputTooLarge { limit } => GhError::TooLarge { limit },
-    })?;
+    let captured = proc::run_capture(command(program, &endpoint), timeout, max_output).map_err(
+        |e| match e {
+            ProcError::Spawn(e) => GhError::NotInstalled(e),
+            ProcError::Io(e) => GhError::Io(e),
+            ProcError::Timeout(d) => GhError::Timeout(d),
+            ProcError::OutputTooLarge { limit } => GhError::TooLarge { limit },
+        },
+    )?;
     if !captured.status.success() {
         let stderr = String::from_utf8_lossy(&captured.stderr);
         let stdout = String::from_utf8_lossy(&captured.stdout);
         // `gh api` reports HTTP errors on stderr, sometimes with a JSON body
         // on stdout. Prefer stderr, and fall back to stdout.
-        let text = if stderr.trim().is_empty() { stdout } else { stderr };
+        let text = if stderr.trim().is_empty() {
+            stdout
+        } else {
+            stderr
+        };
         return Err(GhError::Failed {
             message: trim_error(&text),
         });

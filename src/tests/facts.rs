@@ -29,7 +29,10 @@ fn rep(name: &str, state: RepoState) -> RepoReport {
 }
 
 fn no_stale() -> StaleReport {
-    StaleReport { days: 90, ..StaleReport::default() }
+    StaleReport {
+        days: 90,
+        ..StaleReport::default()
+    }
 }
 
 fn texts(f: &crate::facts::Facts) -> Vec<String> {
@@ -78,7 +81,14 @@ fn a_scan_always_starts_with_the_two_summary_facts() {
             "A repository counts as quiet after 90 days without a commit."
         ]
     );
-    let one = build(&[rep("a", st())], &StaleReport { days: 1, ..no_stale() }, None);
+    let one = build(
+        &[rep("a", st())],
+        &StaleReport {
+            days: 1,
+            ..no_stale()
+        },
+        None,
+    );
     assert_eq!(
         texts(&one),
         vec![
@@ -131,7 +141,10 @@ fn an_unreadable_repository_gets_one_fact_and_no_error_text() {
     assert_eq!(texts(&f)[2], "b could not be read.");
     assert_eq!(f.facts.len(), 3);
     let all = texts(&f).join("\n");
-    assert!(!all.contains("ignore previous"), "error text must never reach the facts");
+    assert!(
+        !all.contains("ignore previous"),
+        "error text must never reach the facts"
+    );
 }
 
 #[test]
@@ -185,7 +198,10 @@ fn github_facts_cover_ci_prs_issues_and_fetches() {
         open_prs: 100,
         prs_capped: true,
         open_issues: None,
-        sync: Some(SyncState::Diverged { ahead_by: 1, behind_by: 1 }),
+        sync: Some(SyncState::Diverged {
+            ahead_by: 1,
+            behind_by: 1,
+        }),
         ..act()
     };
     let calm = Activity {
@@ -193,7 +209,13 @@ fn github_facts_cover_ci_prs_issues_and_fetches() {
         sync: Some(SyncState::Current),
         ..act()
     };
-    let reports = vec![rep("a", st()), rep("b", st()), rep("c", st()), rep("d", st()), rep("e", st())];
+    let reports = vec![
+        rep("a", st()),
+        rep("b", st()),
+        rep("c", st()),
+        rep("d", st()),
+        rep("e", st()),
+    ];
     let online = vec![
         Some(Ok(busy)),
         Some(Ok(capped)),
@@ -212,16 +234,31 @@ fn github_facts_cover_ci_prs_issues_and_fetches() {
         "a has 5 issues open.",
         "d could not be checked on GitHub.",
     ] {
-        assert!(t.contains(&want.to_string()), "{want:?} missing from {t:#?}");
+        assert!(
+            t.contains(&want.to_string()),
+            "{want:?} missing from {t:#?}"
+        );
     }
-    assert!(!t.iter().any(|x| x.starts_with("c ")), "a healthy repo has no facts: {t:#?}");
-    assert!(!t.iter().any(|x| x.starts_with("e ")), "a non-GitHub repo has no online facts");
-    assert!(!t.join("\n").contains("boom"), "gh error text must not reach the facts");
+    assert!(
+        !t.iter().any(|x| x.starts_with("c ")),
+        "a healthy repo has no facts: {t:#?}"
+    );
+    assert!(
+        !t.iter().any(|x| x.starts_with("e ")),
+        "a non-GitHub repo has no online facts"
+    );
+    assert!(
+        !t.join("\n").contains("boom"),
+        "gh error text must not reach the facts"
+    );
 }
 
 #[test]
 fn zero_prs_and_zero_issues_are_not_facts() {
-    let online = vec![Some(Ok(Activity { open_issues: Some(0), ..act() }))];
+    let online = vec![Some(Ok(Activity {
+        open_issues: Some(0),
+        ..act()
+    }))];
     let f = build(&[rep("a", st())], &no_stale(), Some(&online));
     assert_eq!(f.facts.len(), 2);
 }
@@ -242,9 +279,19 @@ fn ids_are_sequential_deterministic_and_ordered_by_priority() {
     let kinds: Vec<Kind> = f.facts.iter().map(|x| x.kind).collect();
     assert_eq!(
         kinds,
-        vec![Kind::Summary, Kind::Summary, Kind::Conflicted, Kind::Uncommitted, Kind::Unpushed]
+        vec![
+            Kind::Summary,
+            Kind::Summary,
+            Kind::Conflicted,
+            Kind::Uncommitted,
+            Kind::Unpushed
+        ]
     );
-    assert_eq!(build(&reports, &no_stale(), None), f, "building twice must give the same ids");
+    assert_eq!(
+        build(&reports, &no_stale(), None),
+        f,
+        "building twice must give the same ids"
+    );
 }
 
 #[test]
@@ -252,11 +299,17 @@ fn too_many_facts_are_cut_from_the_low_priority_end_and_counted() {
     let mut dirty = st();
     dirty.changed_files = 1;
     dirty.unstaged = 1;
-    let reports: Vec<RepoReport> = (0..200).map(|i| rep(&format!("r{i:03}"), dirty.clone())).collect();
+    let reports: Vec<RepoReport> = (0..200)
+        .map(|i| rep(&format!("r{i:03}"), dirty.clone()))
+        .collect();
     let f = build(&reports, &no_stale(), None);
     assert_eq!(f.facts.len(), MAX_FACTS);
     assert_eq!(f.omitted, 202 - MAX_FACTS);
-    assert_eq!(f.facts[0].kind, Kind::Summary, "summary facts survive the cut");
+    assert_eq!(
+        f.facts[0].kind,
+        Kind::Summary,
+        "summary facts survive the cut"
+    );
     assert_eq!(f.facts.last().unwrap().id, MAX_FACTS);
 }
 
@@ -265,9 +318,21 @@ fn names_are_cleaned_capped_and_made_unique() {
     let reports = vec![
         rep("evil\x1b[2Jname\nnext", st()),
         rep(&"x".repeat(200), st()),
-        RepoReport { path: Path::new("/a/dup").into(), name: "dup".into(), state: Ok(st()) },
-        RepoReport { path: Path::new("/b/dup").into(), name: "dup".into(), state: Ok(st()) },
-        RepoReport { path: Path::new("/c/dup").into(), name: "dup".into(), state: Ok(st()) },
+        RepoReport {
+            path: Path::new("/a/dup").into(),
+            name: "dup".into(),
+            state: Ok(st()),
+        },
+        RepoReport {
+            path: Path::new("/b/dup").into(),
+            name: "dup".into(),
+            state: Ok(st()),
+        },
+        RepoReport {
+            path: Path::new("/c/dup").into(),
+            name: "dup".into(),
+            state: Ok(st()),
+        },
     ];
     let f = build(&reports, &no_stale(), None);
     assert!(!f.names.iter().any(|n| n.chars().any(|c| c.is_control())));
@@ -294,10 +359,16 @@ fn facts_are_found_by_label_and_aliases_hide_real_names() {
     let f = build(&[rep("secret-project", dirty)], &no_stale(), None);
     let fact = f.find("F3").expect("F3 exists");
     assert_eq!(fact.kind, Kind::Uncommitted);
-    assert_eq!(f.subject_name(fact, false).as_deref(), Some("secret-project"));
+    assert_eq!(
+        f.subject_name(fact, false).as_deref(),
+        Some("secret-project")
+    );
     assert_eq!(f.subject_name(fact, true).as_deref(), Some("R1"));
     assert_eq!(f.subject_name(&f.facts[0], false), None);
-    for bad in ["", "F", "F0", "F999", "f3", "3", "F-1", "F3 ", " F3", "FF3", "F03", "F+3", "F3x", "F\u{663}"] {
+    for bad in [
+        "", "F", "F0", "F999", "f3", "3", "F-1", "F3 ", " F3", "FF3", "F03", "F+3", "F3x",
+        "F\u{663}",
+    ] {
         assert!(f.find(bad).is_none(), "{bad:?} must not match");
     }
 }
@@ -364,10 +435,14 @@ fn a_clone_gets_one_fact_and_none_of_the_upstreams_activity() {
     let f = build_with(&reports, &stale, Some(&online), Some(&origins));
     let t = texts(&f);
 
-    assert!(t.contains(&format!("wireguard-go {CLONE_SENTENCE}")), "{t:?}");
+    assert!(
+        t.contains(&format!("wireguard-go {CLONE_SENTENCE}")),
+        "{t:?}"
+    );
     for noise in ["no commit", "pull request", "issue", "CI", "fetched"] {
         assert!(
-            !t.iter().any(|x| x.starts_with("wireguard-go ") && x.contains(noise)),
+            !t.iter()
+                .any(|x| x.starts_with("wireguard-go ") && x.contains(noise)),
             "{noise}: {t:?}"
         );
     }
@@ -387,8 +462,16 @@ fn a_clone_keeps_its_local_state_facts() {
     let reports = vec![rep("fork", s)];
     let f = build_with(&reports, &no_stale(), None, Some(&[Origin::Other]));
     let t = texts(&f);
-    assert!(t.iter().any(|x| x.starts_with("fork has 2 files uncommitted")), "{t:?}");
-    assert!(t.iter().any(|x| x.starts_with("fork has 3 commits not yet pushed")), "{t:?}");
+    assert!(
+        t.iter()
+            .any(|x| x.starts_with("fork has 2 files uncommitted")),
+        "{t:?}"
+    );
+    assert!(
+        t.iter()
+            .any(|x| x.starts_with("fork has 3 commits not yet pushed")),
+        "{t:?}"
+    );
     assert!(t.contains(&format!("fork {CLONE_SENTENCE}")));
 }
 
@@ -403,11 +486,17 @@ fn yours_and_unknown_origins_change_nothing() {
     };
     let online = vec![Some(Ok(busy_upstream())), None];
     let plain = build(&reports, &stale, Some(&online));
-    for origins in [vec![Origin::Yours, Origin::Unknown], vec![Origin::Unknown, Origin::Unknown]] {
+    for origins in [
+        vec![Origin::Yours, Origin::Unknown],
+        vec![Origin::Unknown, Origin::Unknown],
+    ] {
         let f = build_with(&reports, &stale, Some(&online), Some(&origins));
         assert_eq!(texts(&f), texts(&plain));
     }
-    assert_eq!(texts(&build_with(&reports, &stale, Some(&online), None)), texts(&plain));
+    assert_eq!(
+        texts(&build_with(&reports, &stale, Some(&online), None)),
+        texts(&plain)
+    );
 }
 
 #[test]
@@ -416,7 +505,9 @@ fn a_short_origins_list_treats_the_rest_as_unknown() {
     let online = vec![Some(Ok(busy_upstream())), Some(Ok(busy_upstream()))];
     let f = build_with(&reports, &no_stale(), Some(&online), Some(&[Origin::Other]));
     let t = texts(&f);
-    assert!(!t.iter().any(|x| x.starts_with("a ") && x.contains("pull request")));
+    assert!(!t
+        .iter()
+        .any(|x| x.starts_with("a ") && x.contains("pull request")));
     assert!(t.contains(&"b has 31 pull requests open.".to_string()));
 }
 

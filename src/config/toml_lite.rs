@@ -80,8 +80,7 @@ fn strip_comment(line: &str) -> &str {
 
 fn is_bare_key(s: &str) -> bool {
     !s.is_empty()
-        && s
-            .chars()
+        && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 

@@ -40,7 +40,10 @@ fn xdg_config_home_wins_when_absolute() {
 #[test]
 fn relative_or_empty_xdg_falls_back_to_home() {
     let want = PathBuf::from("/home/u/.config/ares/config.toml");
-    assert_eq!(config_path_from(Some("rel/path"), Some("/home/u")).unwrap(), want);
+    assert_eq!(
+        config_path_from(Some("rel/path"), Some("/home/u")).unwrap(),
+        want
+    );
     assert_eq!(config_path_from(Some(""), Some("/home/u")).unwrap(), want);
     assert_eq!(config_path_from(None, Some("/home/u")).unwrap(), want);
 }
@@ -80,7 +83,10 @@ fn data_path_falls_back_to_home_local_share() {
     let want = PathBuf::from("/home/u/.local/share/ares/ares.db");
     assert_eq!(data_path_from(None, Some("/home/u")).unwrap(), want);
     assert_eq!(data_path_from(Some(""), Some("/home/u")).unwrap(), want);
-    assert_eq!(data_path_from(Some("relative"), Some("/home/u")).unwrap(), want);
+    assert_eq!(
+        data_path_from(Some("relative"), Some("/home/u")).unwrap(),
+        want
+    );
 }
 
 #[test]

@@ -27,7 +27,14 @@ fn several_tokens_in_one_text() {
 
 #[test]
 fn short_lookalikes_and_ordinary_words_are_untouched() {
-    for t in ["ghp_", "ghp_short", "the ghost_story", "ghp", "github_pat_x", "light"] {
+    for t in [
+        "ghp_",
+        "ghp_short",
+        "the ghost_story",
+        "ghp",
+        "github_pat_x",
+        "light",
+    ] {
         assert_eq!(redact(t), t);
     }
 }
@@ -38,15 +45,24 @@ fn passwords_in_urls_are_removed() {
         redact("fatal: unable to access 'https://user:hunter2@github.com/o/n.git/': error"),
         "fatal: unable to access 'https://***@github.com/o/n.git/': error"
     );
-    assert_eq!(redact("https://tokenonly@github.com/o/n"), "https://***@github.com/o/n");
-    assert_eq!(redact("https://user:p@ss@host.com/x"), "https://***@host.com/x");
+    assert_eq!(
+        redact("https://tokenonly@github.com/o/n"),
+        "https://***@github.com/o/n"
+    );
+    assert_eq!(
+        redact("https://user:p@ss@host.com/x"),
+        "https://***@host.com/x"
+    );
 }
 
 #[test]
 fn urls_without_user_info_are_unchanged() {
     let t = "see https://github.com/o/n and ssh://git@example.com is fine";
     // `git@` is user info too, so it is hidden even though it is not secret.
-    assert_eq!(redact("see https://github.com/o/n"), "see https://github.com/o/n");
+    assert_eq!(
+        redact("see https://github.com/o/n"),
+        "see https://github.com/o/n"
+    );
     assert!(redact(t).contains("https://github.com/o/n"));
 }
 
@@ -62,7 +78,12 @@ fn authorization_headers_are_removed_whatever_the_case() {
 
 #[test]
 fn text_without_secrets_and_unicode_pass_through() {
-    for t in ["", "plain error", "gh: Not Found (HTTP 404)", "caf\u{e9} \u{4e2d}\u{6587} ok"] {
+    for t in [
+        "",
+        "plain error",
+        "gh: Not Found (HTTP 404)",
+        "caf\u{e9} \u{4e2d}\u{6587} ok",
+    ] {
         assert_eq!(redact(t), t);
     }
 }

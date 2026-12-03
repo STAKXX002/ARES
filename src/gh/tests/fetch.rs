@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 const T: Duration = Duration::from_secs(10);
-const GET_PREFIX: &str = "api --method GET --hostname github.com -H Accept: application/vnd.github+json ";
+const GET_PREFIX: &str =
+    "api --method GET --hostname github.com -H Accept: application/vnd.github+json ";
 
 fn repo(owner: &str, name: &str) -> RepoRef {
     RepoRef {
@@ -43,7 +44,10 @@ fn happy() -> FakeGh {
 fn a_repository_is_summarized_from_three_get_requests() {
     let gh = happy();
     let a = fetch_activity(&gh.program, &repo("o", "n"), None, T).unwrap();
-    assert_eq!((a.open_prs, a.open_issues, a.prs_capped), (2, Some(3), false));
+    assert_eq!(
+        (a.open_prs, a.open_issues, a.prs_capped),
+        (2, Some(3), false)
+    );
     assert_eq!(a.pushed_at, Some(1_700_000_000));
     assert_eq!(a.default_branch.as_deref(), Some("main"));
     let ci = a.ci.unwrap();
@@ -61,7 +65,10 @@ fn a_repository_is_summarized_from_three_get_requests() {
 #[test]
 fn archived_repositories_skip_the_workflow_lookup() {
     let gh = FakeGh::new(&[
-        Route::ok("repos/o/n", r#"{"archived": true, "open_issues_count": 0, "default_branch": "main"}"#),
+        Route::ok(
+            "repos/o/n",
+            r#"{"archived": true, "open_issues_count": 0, "default_branch": "main"}"#,
+        ),
         Route::ok("repos/o/n/pulls*", "[]"),
     ]);
     let a = fetch_activity(&gh.program, &repo("o", "n"), None, T).unwrap();
@@ -73,7 +80,10 @@ fn archived_repositories_skip_the_workflow_lookup() {
 #[test]
 fn an_unsafe_default_branch_name_is_not_put_in_the_request() {
     let gh = FakeGh::new(&[
-        Route::ok("repos/o/n", r#"{"open_issues_count": 0, "default_branch": "feat/x y&z=1"}"#),
+        Route::ok(
+            "repos/o/n",
+            r#"{"open_issues_count": 0, "default_branch": "feat/x y&z=1"}"#,
+        ),
         Route::ok("repos/o/n/pulls*", "[]"),
         Route::ok("repos/o/n/actions/runs*", r#"{"workflow_runs": []}"#),
     ]);
@@ -121,7 +131,11 @@ fn a_missing_repository_stops_after_one_request() {
 fn a_pull_request_failure_is_an_error_for_that_repository() {
     let gh = FakeGh::new(&[
         Route::ok("repos/o/n", REPO_JSON),
-        Route::fail("repos/o/n/pulls*", 1, "gh: API rate limit exceeded (HTTP 403)"),
+        Route::fail(
+            "repos/o/n/pulls*",
+            1,
+            "gh: API rate limit exceeded (HTTP 403)",
+        ),
     ]);
     let e = fetch_activity(&gh.program, &repo("o", "n"), None, T).unwrap_err();
     assert!(e.contains("rate limit"), "{e}");
@@ -164,7 +178,11 @@ fn many_repositories_come_back_in_order_and_failures_stay_local() {
     assert!(sequential[0].is_ok() && sequential[1].is_err() && sequential[2].is_ok());
     assert_eq!(sequential[2].as_ref().unwrap().open_issues, Some(7));
     for workers in [2, 4, 16] {
-        assert_eq!(fetch_all(&gh.program, &targets(&repos), T, workers), sequential, "workers = {workers}");
+        assert_eq!(
+            fetch_all(&gh.program, &targets(&repos), T, workers),
+            sequential,
+            "workers = {workers}"
+        );
     }
 }
 
@@ -182,7 +200,12 @@ fn network_parallelism_is_capped() {
 #[test]
 fn a_missing_gh_gives_a_clear_error_for_every_repository() {
     let repos = vec![repo("o", "a"), repo("o", "b")];
-    let out = fetch_all(std::path::Path::new("/nonexistent/gh"), &targets(&repos), T, 4);
+    let out = fetch_all(
+        std::path::Path::new("/nonexistent/gh"),
+        &targets(&repos),
+        T,
+        4,
+    );
     for r in out {
         assert!(r.unwrap_err().contains("is it installed"));
     }
@@ -204,7 +227,9 @@ fn with_compare(route: Route) -> FakeGh {
 }
 
 fn sync_of(gh: &FakeGh, origin: Option<&HashMap<String, String>>) -> Option<SyncState> {
-    fetch_activity(&gh.program, &repo("o", "n"), origin, T).unwrap().sync
+    fetch_activity(&gh.program, &repo("o", "n"), origin, T)
+        .unwrap()
+        .sync
 }
 
 #[test]
@@ -217,7 +242,11 @@ fn identical_means_current_and_the_request_uses_the_local_tip() {
     let calls = gh.calls();
     assert_eq!(calls.len(), 4);
     assert!(calls[3].starts_with(GET_PREFIX));
-    assert!(calls[3].ends_with(&format!("repos/o/n/compare/{LOCAL_TIP}...main?per_page=1")), "{}", calls[3]);
+    assert!(
+        calls[3].ends_with(&format!("repos/o/n/compare/{LOCAL_TIP}...main?per_page=1")),
+        "{}",
+        calls[3]
+    );
 }
 
 #[test]
@@ -240,37 +269,67 @@ fn diverged_and_rewound_histories_are_distinguished() {
     ));
     assert_eq!(
         sync_of(&diverged, Some(&refs("main"))),
-        Some(SyncState::Diverged { ahead_by: 2, behind_by: 5 })
+        Some(SyncState::Diverged {
+            ahead_by: 2,
+            behind_by: 5
+        })
     );
     let rewound = with_compare(Route::ok(
         "repos/o/n/compare/*",
         r#"{"status": "behind", "ahead_by": 0, "behind_by": 4}"#,
     ));
-    assert_eq!(sync_of(&rewound, Some(&refs("main"))), Some(SyncState::RemoteBehind { by: 4 }));
+    assert_eq!(
+        sync_of(&rewound, Some(&refs("main"))),
+        Some(SyncState::RemoteBehind { by: 4 })
+    );
 }
 
 #[test]
 fn a_commit_github_does_not_know_is_reported_not_treated_as_an_error() {
-    let gh = with_compare(Route::fail("repos/o/n/compare/*", 1, "gh: No commit found for SHA (HTTP 404)"));
-    assert_eq!(sync_of(&gh, Some(&refs("main"))), Some(SyncState::NotOnGitHub));
+    let gh = with_compare(Route::fail(
+        "repos/o/n/compare/*",
+        1,
+        "gh: No commit found for SHA (HTTP 404)",
+    ));
+    assert_eq!(
+        sync_of(&gh, Some(&refs("main"))),
+        Some(SyncState::NotOnGitHub)
+    );
 }
 
 #[test]
 fn other_compare_failures_leave_the_rest_intact_and_the_sync_unknown() {
-    let gh = with_compare(Route::fail("repos/o/n/compare/*", 1, "gh: Server Error (HTTP 500)"));
+    let gh = with_compare(Route::fail(
+        "repos/o/n/compare/*",
+        1,
+        "gh: Server Error (HTTP 500)",
+    ));
     let a = fetch_activity(&gh.program, &repo("o", "n"), Some(&refs("main")), T).unwrap();
     assert_eq!(a.sync, Some(SyncState::Unavailable));
     assert_eq!(a.open_prs, 0);
     let garbled = with_compare(Route::ok("repos/o/n/compare/*", "<html>nope</html>"));
-    assert_eq!(sync_of(&garbled, Some(&refs("main"))), Some(SyncState::Unavailable));
+    assert_eq!(
+        sync_of(&garbled, Some(&refs("main"))),
+        Some(SyncState::Unavailable)
+    );
 }
 
 #[test]
 fn a_branch_never_fetched_is_reported_without_asking_github() {
     let gh = with_compare(Route::ok("repos/o/n/compare/*", "{}"));
-    assert_eq!(sync_of(&gh, Some(&refs("other-branch"))), Some(SyncState::NoLocalCopy));
-    assert_eq!(sync_of(&gh, Some(&HashMap::new())), Some(SyncState::NoLocalCopy));
-    assert!(gh.calls().iter().all(|c| !c.contains("compare")), "{:?}", gh.calls());
+    assert_eq!(
+        sync_of(&gh, Some(&refs("other-branch"))),
+        Some(SyncState::NoLocalCopy)
+    );
+    assert_eq!(
+        sync_of(&gh, Some(&HashMap::new())),
+        Some(SyncState::NoLocalCopy)
+    );
+    assert!(
+        gh.calls().iter().all(|c| !c.contains("compare")),
+        "{:?}",
+        gh.calls()
+    );
 }
 
 #[test]
@@ -283,7 +342,10 @@ fn without_local_refs_no_comparison_is_attempted() {
 #[test]
 fn an_unsafe_default_branch_is_never_compared() {
     let gh = FakeGh::new(&[
-        Route::ok("repos/o/n", r#"{"open_issues_count": 0, "default_branch": "a..b"}"#),
+        Route::ok(
+            "repos/o/n",
+            r#"{"open_issues_count": 0, "default_branch": "a..b"}"#,
+        ),
         Route::ok("repos/o/n/pulls*", "[]"),
         Route::ok("repos/o/n/actions/runs*", r#"{"workflow_runs": []}"#),
         Route::ok("repos/o/n/compare/*", "{}"),

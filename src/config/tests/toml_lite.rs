@@ -9,7 +9,9 @@ fn one(input: &str) -> Entry {
 #[test]
 fn empty_and_comment_only_input() {
     assert!(parse("").unwrap().is_empty());
-    assert!(parse("# just a comment\n\n   \n# another\n").unwrap().is_empty());
+    assert!(parse("# just a comment\n\n   \n# another\n")
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -42,7 +44,10 @@ fn hash_inside_string_is_not_a_comment() {
 #[test]
 fn inline_array() {
     let e = one(r#"roots = ["~/code", "/srv/work"]"#);
-    assert_eq!(e.value, Value::StrArray(vec!["~/code".into(), "/srv/work".into()]));
+    assert_eq!(
+        e.value,
+        Value::StrArray(vec!["~/code".into(), "/srv/work".into()])
+    );
 }
 
 #[test]

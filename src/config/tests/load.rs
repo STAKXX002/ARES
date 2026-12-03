@@ -159,7 +159,10 @@ fn unreadable_path_is_an_error_not_defaults() {
 
 #[test]
 fn max_parallel_is_loaded_and_range_checked() {
-    assert_eq!(load("[git]\nmax_parallel = 8\n").unwrap().git.max_parallel, 8);
+    assert_eq!(
+        load("[git]\nmax_parallel = 8\n").unwrap().git.max_parallel,
+        8
+    );
     assert!(load("[git]\nmax_parallel = 0\n").is_err());
     assert!(load("[git]\nmax_parallel = 17\n").is_err());
     assert!(load("[git]\nmax_parallel = 16\n").is_ok());
@@ -213,7 +216,14 @@ fn ai_model_accepts_empty_and_real_names_and_rejects_bad_ones() {
     assert_eq!(load("[ai]\nmodel = \"\"\n").unwrap().ai.model, "");
     assert!(load("[ai]\nmodel = \"library/llama3.2:1b\"\n").is_ok());
     assert!(load("[ai]\nmodel = \"hf.co/user/model:Q4_K_M\"\n").is_ok());
-    for bad in ["has space", "-flag", "a..b", "semi;colon", "new\\nline", "$(x)"] {
+    for bad in [
+        "has space",
+        "-flag",
+        "a..b",
+        "semi;colon",
+        "new\\nline",
+        "$(x)",
+    ] {
         let e = load(&format!("[ai]\nmodel = \"{bad}\"\n")).unwrap_err();
         assert!(e.message.contains("not a valid model name"), "{bad}: {e}");
         assert_eq!(e.line, Some(2));
@@ -225,7 +235,10 @@ fn ai_model_accepts_empty_and_real_names_and_rejects_bad_ones() {
 #[test]
 fn ai_port_is_range_checked() {
     assert_eq!(load("[ai]\nollama_port = 1\n").unwrap().ai.ollama_port, 1);
-    assert_eq!(load("[ai]\nollama_port = 65535\n").unwrap().ai.ollama_port, 65535);
+    assert_eq!(
+        load("[ai]\nollama_port = 65535\n").unwrap().ai.ollama_port,
+        65535
+    );
     assert!(load("[ai]\nollama_port = 0\n").is_err());
     assert!(load("[ai]\nollama_port = 65536\n").is_err());
     assert!(load("[ai]\nollama_port = -1\n").is_err());
@@ -235,7 +248,10 @@ fn ai_port_is_range_checked() {
 #[test]
 fn ai_timeout_is_range_checked() {
     assert_eq!(load("[ai]\ntimeout_secs = 5\n").unwrap().ai.timeout_secs, 5);
-    assert_eq!(load("[ai]\ntimeout_secs = 900\n").unwrap().ai.timeout_secs, 900);
+    assert_eq!(
+        load("[ai]\ntimeout_secs = 900\n").unwrap().ai.timeout_secs,
+        900
+    );
     assert!(load("[ai]\ntimeout_secs = 4\n").is_err());
     assert!(load("[ai]\ntimeout_secs = 901\n").is_err());
     assert!(load("[ai]\ntimeout_secs = 0\n").is_err());
@@ -244,7 +260,12 @@ fn ai_timeout_is_range_checked() {
 
 #[test]
 fn ai_unload_after_needs_a_real_boolean() {
-    assert!(!load("[ai]\nunload_after = false\n").unwrap().ai.unload_after);
+    assert!(
+        !load("[ai]\nunload_after = false\n")
+            .unwrap()
+            .ai
+            .unload_after
+    );
     assert!(load("[ai]\nunload_after = true\n").unwrap().ai.unload_after);
     let e = load("[ai]\nunload_after = \"true\"\n").unwrap_err();
     assert!(e.message.contains("true or false"));
@@ -264,7 +285,11 @@ fn ai_unknown_keys_and_misplaced_keys_are_errors() {
 fn github_accounts_default_to_none() {
     assert!(Config::default().github.accounts.is_empty());
     assert!(load("").unwrap().github.accounts.is_empty());
-    assert!(load("[github]\naccounts = []\n").unwrap().github.accounts.is_empty());
+    assert!(load("[github]\naccounts = []\n")
+        .unwrap()
+        .github
+        .accounts
+        .is_empty());
 }
 
 #[test]
@@ -277,9 +302,24 @@ fn github_accounts_load_in_order() {
 
 #[test]
 fn github_accounts_must_look_like_github_names() {
-    for bad in ["", "-lead", "trail-", "has space", "a/b", "semi;colon", "dot.ted", "under_score", "$(x)", &"a".repeat(40)] {
+    for bad in [
+        "",
+        "-lead",
+        "trail-",
+        "has space",
+        "a/b",
+        "semi;colon",
+        "dot.ted",
+        "under_score",
+        "$(x)",
+        &"a".repeat(40),
+    ] {
         let e = load(&format!("[github]\naccounts = [\"{bad}\"]\n")).unwrap_err();
-        assert!(e.message.contains("not a valid GitHub user or organization name"), "{bad:?}: {e}");
+        assert!(
+            e.message
+                .contains("not a valid GitHub user or organization name"),
+            "{bad:?}: {e}"
+        );
         assert_eq!(e.line, Some(2));
     }
     assert!(load(&format!("[github]\naccounts = [\"{}\"]\n", "a".repeat(39))).is_ok());
@@ -307,5 +347,8 @@ fn ui_animate_defaults_on_and_needs_a_real_boolean() {
     assert!(load("[ui]\nanimate = \"false\"\n").is_err());
     assert!(load("[ui]\nanimate = 0\n").is_err());
     // Other [ui] settings are unaffected.
-    assert_eq!(load("[ui]\nanimate = false\n").unwrap().ui.voice, Config::default().ui.voice);
+    assert_eq!(
+        load("[ui]\nanimate = false\n").unwrap().ui.voice,
+        Config::default().ui.voice
+    );
 }

@@ -61,18 +61,27 @@ const HEADER_LIMIT: usize = 64 * 1024;
 fn valid_path(path: &str) -> bool {
     path.starts_with('/')
         && path.len() <= 200
-        && path.bytes().all(|b| b.is_ascii_graphic() && b != b'?' && b != b'#')
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && b != b'?' && b != b'#')
 }
 
 /// Connect to a loopback address and send one JSON `POST`. Returns the open
 /// connection and the time the exchange started, so one deadline can cover
 /// everything that follows.
-fn open_and_send(addr: SocketAddr, path: &str, body: &str, deadline: Duration) -> Result<(TcpStream, Instant), HttpError> {
+fn open_and_send(
+    addr: SocketAddr,
+    path: &str,
+    body: &str,
+    deadline: Duration,
+) -> Result<(TcpStream, Instant), HttpError> {
     if !addr.ip().is_loopback() {
         return Err(HttpError::NotLoopback);
     }
     if !valid_path(path) {
-        return Err(HttpError::InvalidRequest(format!("path {path:?} is not allowed")));
+        return Err(HttpError::InvalidRequest(format!(
+            "path {path:?} is not allowed"
+        )));
     }
 
     let start = Instant::now();
@@ -84,7 +93,11 @@ fn open_and_send(addr: SocketAddr, path: &str, body: &str, deadline: Duration) -
         body.len()
     );
 
-    let remaining = |start: Instant| deadline.checked_sub(start.elapsed()).filter(|d| !d.is_zero());
+    let remaining = |start: Instant| {
+        deadline
+            .checked_sub(start.elapsed())
+            .filter(|d| !d.is_zero())
+    };
 
     stream
         .set_write_timeout(remaining(start))
@@ -115,7 +128,10 @@ pub fn post_json(
     let status = post_json_stream(addr, path, body, deadline, max_response, &mut |_, b| {
         collected.extend_from_slice(b)
     })?;
-    Ok(Response { status, body: collected })
+    Ok(Response {
+        status,
+        body: collected,
+    })
 }
 
 /// Sends a JSON `POST` and hands the response body to `on_body` as it
@@ -134,7 +150,11 @@ pub fn post_json_stream(
     on_body: &mut dyn FnMut(u16, &[u8]),
 ) -> Result<u16, HttpError> {
     let (mut stream, start) = open_and_send(addr, path, body, deadline)?;
-    let remaining = |start: Instant| deadline.checked_sub(start.elapsed()).filter(|d| !d.is_zero());
+    let remaining = |start: Instant| {
+        deadline
+            .checked_sub(start.elapsed())
+            .filter(|d| !d.is_zero())
+    };
 
     let mut head: Vec<u8> = Vec::new();
     let mut parsed: Option<(u16, BodyDecoder)> = None;
@@ -146,7 +166,12 @@ pub fn post_json_stream(
         let n = match stream.read(&mut chunk) {
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
                 return Err(HttpError::Timeout)
             }
             Err(e) if e.kind() == io::ErrorKind::ConnectionReset && parsed.is_some() => 0,
@@ -220,7 +245,9 @@ fn parse_head(head: &[u8]) -> Result<(u16, BodyDecoder), HttpError> {
         if let Some((name, value)) = line.split_once(':') {
             let value = value.trim();
             match name.trim().to_ascii_lowercase().as_str() {
-                "content-length" => length = Some(value.parse().map_err(|_| malformed("bad content-length"))?),
+                "content-length" => {
+                    length = Some(value.parse().map_err(|_| malformed("bad content-length"))?)
+                }
                 "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),
                 _ => {}
             }
@@ -233,7 +260,13 @@ fn parse_head(head: &[u8]) -> Result<(u16, BodyDecoder), HttpError> {
     } else {
         Mode::UntilClose
     };
-    Ok((status, BodyDecoder { mode, buf: Vec::new() }))
+    Ok((
+        status,
+        BodyDecoder {
+            mode,
+            buf: Vec::new(),
+        },
+    ))
 }
 
 enum ChunkState {
@@ -277,15 +310,25 @@ impl BodyDecoder {
                 self.buf.extend_from_slice(data);
                 let mut out = Vec::new();
                 loop {
-                    let Mode::Chunked(state) = &mut self.mode else { unreachable!() };
+                    let Mode::Chunked(state) = &mut self.mode else {
+                        unreachable!()
+                    };
                     match state {
                         ChunkState::Size => {
-                            let Some(end) = find(&self.buf, b"\r\n") else { break };
-                            let text = std::str::from_utf8(&self.buf[..end]).map_err(|_| malformed("bad chunk header"))?;
+                            let Some(end) = find(&self.buf, b"\r\n") else {
+                                break;
+                            };
+                            let text = std::str::from_utf8(&self.buf[..end])
+                                .map_err(|_| malformed("bad chunk header"))?;
                             let text = text.split(';').next().unwrap_or("").trim();
-                            let size = usize::from_str_radix(text, 16).map_err(|_| malformed("bad chunk size"))?;
+                            let size = usize::from_str_radix(text, 16)
+                                .map_err(|_| malformed("bad chunk size"))?;
                             self.buf.drain(..end + 2);
-                            *state = if size == 0 { ChunkState::Done } else { ChunkState::Data(size) };
+                            *state = if size == 0 {
+                                ChunkState::Done
+                            } else {
+                                ChunkState::Data(size)
+                            };
                         }
                         ChunkState::Data(n) => {
                             if self.buf.is_empty() {

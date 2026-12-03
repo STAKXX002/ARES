@@ -5,7 +5,11 @@ pub fn format_utc(secs: u64) -> String {
     let days = secs / 86_400;
     let rem = secs % 86_400;
     let (y, m, d) = civil_from_days(days);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02} UTC", rem / 3600, (rem % 3600) / 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        rem / 3600,
+        (rem % 3600) / 60
+    )
 }
 
 /// Convert days since 1970-01-01 to a (year, month, day) in the proleptic
@@ -144,10 +148,19 @@ mod tests {
     #[test]
     fn parses_known_timestamps() {
         assert_eq!(parse_rfc3339_utc("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(parse_rfc3339_utc("2023-11-14T22:13:20Z"), Some(1_700_000_000));
+        assert_eq!(
+            parse_rfc3339_utc("2023-11-14T22:13:20Z"),
+            Some(1_700_000_000)
+        );
         assert_eq!(parse_rfc3339_utc("2000-02-29T00:00:00Z"), Some(951_782_400));
-        assert_eq!(parse_rfc3339_utc("2100-03-01T00:00:00Z"), Some(4_107_542_400));
-        assert_eq!(parse_rfc3339_utc("1970-01-02T01:01:01Z"), Some(86_400 + 3_661));
+        assert_eq!(
+            parse_rfc3339_utc("2100-03-01T00:00:00Z"),
+            Some(4_107_542_400)
+        );
+        assert_eq!(
+            parse_rfc3339_utc("1970-01-02T01:01:01Z"),
+            Some(86_400 + 3_661)
+        );
     }
 
     #[test]

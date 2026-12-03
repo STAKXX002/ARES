@@ -20,7 +20,6 @@ mod voice;
 #[cfg(test)]
 mod tests;
 
-
 use std::io;
 
 fn main() {

@@ -52,7 +52,10 @@ fn expand_tilde(s: &str, home: Option<&Path>) -> Result<PathBuf, String> {
 fn want_int(entry: &Entry, min: i64, max: i64) -> Result<i64, ConfigError> {
     match &entry.value {
         Value::Int(n) if (min..=max).contains(n) => Ok(*n),
-        Value::Int(_) => Err(cerr(entry, format!("{} must be between {} and {}", entry.key, min, max))),
+        Value::Int(_) => Err(cerr(
+            entry,
+            format!("{} must be between {} and {}", entry.key, min, max),
+        )),
         _ => Err(cerr(entry, format!("{} must be an integer", entry.key))),
     }
 }
@@ -70,7 +73,10 @@ fn want_bool(entry: &Entry) -> Result<bool, ConfigError> {
 fn want_str_array<'a>(entry: &'a Entry) -> Result<&'a Vec<String>, ConfigError> {
     match &entry.value {
         Value::StrArray(v) => Ok(v),
-        _ => Err(cerr(entry, format!("{} must be an array of strings", entry.key))),
+        _ => Err(cerr(
+            entry,
+            format!("{} must be an array of strings", entry.key),
+        )),
     }
 }
 

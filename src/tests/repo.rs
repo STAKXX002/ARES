@@ -1,9 +1,9 @@
-use crate::git::status;
 use crate::config::MAX_PARALLEL_LIMIT;
+use crate::git::status;
 use crate::github::RepoRef;
 use crate::repo::{
-    inspect, inspect_all, inspect_remote, inspect_remotes, last_commit_time, origin_refs, parse_origin_refs, RepoReport,
-    RepoState, Remote, MAX_WORKERS,
+    inspect, inspect_all, inspect_remote, inspect_remotes, last_commit_time, origin_refs,
+    parse_origin_refs, Remote, RepoReport, RepoState, MAX_WORKERS,
 };
 use crate::tests::util::{commit_file, git, init_repo, TempDir};
 use std::fs;
@@ -39,7 +39,10 @@ fn from_status_copies_branch_and_counts() {
     assert_eq!(s.branch.as_deref(), Some("dev"));
     assert_eq!(s.upstream.as_deref(), Some("origin/dev"));
     assert_eq!((s.ahead, s.behind), (Some(2), Some(1)));
-    assert_eq!((s.staged, s.unstaged, s.untracked, s.conflicted), (1, 1, 1, 0));
+    assert_eq!(
+        (s.staged, s.unstaged, s.untracked, s.conflicted),
+        (1, 1, 1, 0)
+    );
     assert_eq!(s.changed_files, 3);
     assert!(s.is_dirty());
     assert!(s.has_unpushed());
@@ -247,7 +250,10 @@ fn other_and_local_origins_are_classified_without_their_urls() {
 #[test]
 fn url_rewrites_are_resolved_before_classification() {
     let t = repo_with_origin(Some("gh:o/n"));
-    git(t.path(), &["config", "url.https://github.com/.insteadOf", "gh:"]);
+    git(
+        t.path(),
+        &["config", "url.https://github.com/.insteadOf", "gh:"],
+    );
     assert_eq!(inspect_remote(t.path(), T), Ok(gh("o", "n")));
 }
 
@@ -293,7 +299,11 @@ fn inspect_remotes_matches_sequential_results_in_order() {
     let expected: Vec<_> = paths.iter().map(|p| inspect_remote(p, T)).collect();
     assert!(expected[5].is_err());
     for workers in [1, 3, 16] {
-        assert_eq!(inspect_remotes(&paths, T, workers), expected, "workers = {workers}");
+        assert_eq!(
+            inspect_remotes(&paths, T, workers),
+            expected,
+            "workers = {workers}"
+        );
     }
 }
 
@@ -346,7 +356,10 @@ fn origin_refs_come_from_the_last_fetch_not_from_the_network() {
     let first_tip = rev_parse(origin.path(), "main");
 
     let holder = TempDir::new();
-    git(holder.path(), &["clone", "-q", origin.path().to_str().unwrap(), "work"]);
+    git(
+        holder.path(),
+        &["clone", "-q", origin.path().to_str().unwrap(), "work"],
+    );
     let work = holder.path().join("work");
 
     // The origin moves on after the clone. Without a fetch, the local record
@@ -373,7 +386,9 @@ fn a_repository_with_no_remote_branches_has_an_empty_map() {
 #[test]
 fn origin_refs_of_a_non_repository_is_an_error() {
     let t = TempDir::new();
-    assert!(origin_refs(t.path(), T).unwrap_err().contains("not a git repository"));
+    assert!(origin_refs(t.path(), T)
+        .unwrap_err()
+        .contains("not a git repository"));
 }
 
 /// Commit whatever is staged, with a fixed commit time.
@@ -390,7 +405,11 @@ fn commit_at(dir: &Path, message: &str, iso: &str) {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
@@ -422,7 +441,9 @@ fn a_repository_without_commits_has_no_last_commit_time() {
 #[test]
 fn last_commit_time_of_a_non_repository_is_an_error() {
     let t = TempDir::new();
-    assert!(last_commit_time(t.path(), T).unwrap_err().contains("not a git repository"));
+    assert!(last_commit_time(t.path(), T)
+        .unwrap_err()
+        .contains("not a git repository"));
 }
 
 #[test]
@@ -430,7 +451,10 @@ fn last_commit_time_ignores_commits_that_only_exist_on_the_remote() {
     let origin = init_repo();
     commit_at(origin.path(), "first", "2020-01-01T00:00:00Z");
     let holder = TempDir::new();
-    git(holder.path(), &["clone", "-q", origin.path().to_str().unwrap(), "work"]);
+    git(
+        holder.path(),
+        &["clone", "-q", origin.path().to_str().unwrap(), "work"],
+    );
     commit_at(origin.path(), "later upstream work", "2023-11-14T22:13:20Z");
     let work = holder.path().join("work");
     git(&work, &["fetch", "-q"]);
@@ -454,31 +478,64 @@ fn mine(names: &[&str]) -> Vec<String> {
 #[test]
 fn an_origin_under_your_account_is_yours() {
     use crate::repo::{origin_of, Origin};
-    assert_eq!(origin_of(&on_github("STAKXX002", "ARES"), &mine(&["STAKXX002"])), Origin::Yours);
-    assert_eq!(origin_of(&on_github("my-org", "tool"), &mine(&["STAKXX002", "my-org"])), Origin::Yours);
+    assert_eq!(
+        origin_of(&on_github("STAKXX002", "ARES"), &mine(&["STAKXX002"])),
+        Origin::Yours
+    );
+    assert_eq!(
+        origin_of(
+            &on_github("my-org", "tool"),
+            &mine(&["STAKXX002", "my-org"])
+        ),
+        Origin::Yours
+    );
 }
 
 #[test]
 fn account_names_match_without_regard_to_case() {
     use crate::repo::{origin_of, Origin};
-    assert_eq!(origin_of(&on_github("stakxx002", "ARES"), &mine(&["STAKXX002"])), Origin::Yours);
-    assert_eq!(origin_of(&on_github("STAKXX002", "ARES"), &mine(&["stakxx002"])), Origin::Yours);
+    assert_eq!(
+        origin_of(&on_github("stakxx002", "ARES"), &mine(&["STAKXX002"])),
+        Origin::Yours
+    );
+    assert_eq!(
+        origin_of(&on_github("STAKXX002", "ARES"), &mine(&["stakxx002"])),
+        Origin::Yours
+    );
 }
 
 #[test]
 fn an_origin_under_another_account_is_other() {
     use crate::repo::{origin_of, Origin};
-    assert_eq!(origin_of(&on_github("WireGuard", "wireguard-go"), &mine(&["STAKXX002"])), Origin::Other);
+    assert_eq!(
+        origin_of(
+            &on_github("WireGuard", "wireguard-go"),
+            &mine(&["STAKXX002"])
+        ),
+        Origin::Other
+    );
     // A prefix or suffix of your name is not your name.
-    assert_eq!(origin_of(&on_github("STAKXX0021", "x"), &mine(&["STAKXX002"])), Origin::Other);
-    assert_eq!(origin_of(&on_github("TAKXX002", "x"), &mine(&["STAKXX002"])), Origin::Other);
+    assert_eq!(
+        origin_of(&on_github("STAKXX0021", "x"), &mine(&["STAKXX002"])),
+        Origin::Other
+    );
+    assert_eq!(
+        origin_of(&on_github("TAKXX002", "x"), &mine(&["STAKXX002"])),
+        Origin::Other
+    );
 }
 
 #[test]
 fn without_accounts_nothing_can_be_said() {
     use crate::repo::{origin_of, Origin};
-    assert_eq!(origin_of(&on_github("WireGuard", "wireguard-go"), &[]), Origin::Unknown);
-    assert_eq!(origin_of(&on_github("STAKXX002", "ARES"), &[]), Origin::Unknown);
+    assert_eq!(
+        origin_of(&on_github("WireGuard", "wireguard-go"), &[]),
+        Origin::Unknown
+    );
+    assert_eq!(
+        origin_of(&on_github("STAKXX002", "ARES"), &[]),
+        Origin::Unknown
+    );
 }
 
 #[test]

@@ -60,7 +60,10 @@ fn repository_responses_that_are_wrong_are_errors() {
 #[test]
 fn long_strings_are_cut() {
     let long = "a".repeat(5000);
-    let r = parse_repo(&format!(r#"{{"open_issues_count": 1, "default_branch": "{long}"}}"#)).unwrap();
+    let r = parse_repo(&format!(
+        r#"{{"open_issues_count": 1, "default_branch": "{long}"}}"#
+    ))
+    .unwrap();
     assert_eq!(r.default_branch.unwrap().chars().count(), 200);
 }
 
@@ -90,7 +93,10 @@ fn parses_the_latest_run() {
 
 #[test]
 fn no_runs_is_none_and_null_conclusion_is_allowed() {
-    assert_eq!(parse_latest_run(r#"{"total_count":0,"workflow_runs":[]}"#).unwrap(), None);
+    assert_eq!(
+        parse_latest_run(r#"{"total_count":0,"workflow_runs":[]}"#).unwrap(),
+        None
+    );
     let c = parse_latest_run(r#"{"workflow_runs":[{"status":"in_progress","conclusion":null}]}"#)
         .unwrap()
         .unwrap();
@@ -122,19 +128,31 @@ fn ci_state_mapping() {
     for s in ["in_progress", "queued", "waiting", "pending", "requested"] {
         assert_eq!(ci(s, None).state(), CiState::Running, "{s}");
     }
-    assert_eq!(ci("completed", Some("cancelled")).state(), CiState::Other("cancelled".into()));
-    assert_eq!(ci("completed", None).state(), CiState::Other("completed".into()));
+    assert_eq!(
+        ci("completed", Some("cancelled")).state(),
+        CiState::Other("cancelled".into())
+    );
+    assert_eq!(
+        ci("completed", None).state(),
+        CiState::Other("completed".into())
+    );
     assert_eq!(ci("weird", None).state(), CiState::Other("weird".into()));
 }
 
 fn info(open: u64) -> RepoInfo {
-    parse_repo(&format!(r#"{{"open_issues_count": {open}, "default_branch": "main"}}"#)).unwrap()
+    parse_repo(&format!(
+        r#"{{"open_issues_count": {open}, "default_branch": "main"}}"#
+    ))
+    .unwrap()
 }
 
 #[test]
 fn issues_exclude_pull_requests() {
     let a = combine(&info(7), 3, Ok(None), None);
-    assert_eq!((a.open_prs, a.open_issues, a.prs_capped), (3, Some(4), false));
+    assert_eq!(
+        (a.open_prs, a.open_issues, a.prs_capped),
+        (3, Some(4), false)
+    );
 }
 
 #[test]
@@ -176,12 +194,17 @@ fn huge_numbers_do_not_panic() {
 }
 
 fn compare_json(status: &str, ahead: u64, behind: u64) -> String {
-    format!(r#"{{"status": "{status}", "ahead_by": {ahead}, "behind_by": {behind}, "total_commits": {ahead}}}"#)
+    format!(
+        r#"{{"status": "{status}", "ahead_by": {ahead}, "behind_by": {behind}, "total_commits": {ahead}}}"#
+    )
 }
 
 #[test]
 fn compare_statuses_map_to_sync_states() {
-    assert_eq!(parse_compare(&compare_json("identical", 0, 0)), Ok(SyncState::Current));
+    assert_eq!(
+        parse_compare(&compare_json("identical", 0, 0)),
+        Ok(SyncState::Current)
+    );
     assert_eq!(
         parse_compare(&compare_json("ahead", 3, 0)),
         Ok(SyncState::FetchNeeded { new_commits: 3 })
@@ -192,7 +215,10 @@ fn compare_statuses_map_to_sync_states() {
     );
     assert_eq!(
         parse_compare(&compare_json("diverged", 4, 1)),
-        Ok(SyncState::Diverged { ahead_by: 4, behind_by: 1 })
+        Ok(SyncState::Diverged {
+            ahead_by: 4,
+            behind_by: 1
+        })
     );
 }
 
@@ -203,7 +229,10 @@ fn compare_ignores_the_bulky_parts_of_the_response() {
         vec![r#"{"sha": "x"}"#; 50].join(","),
         vec![r#"{"filename": "f"}"#; 50].join(",")
     );
-    assert_eq!(parse_compare(&big), Ok(SyncState::FetchNeeded { new_commits: 1 }));
+    assert_eq!(
+        parse_compare(&big),
+        Ok(SyncState::FetchNeeded { new_commits: 1 })
+    );
 }
 
 #[test]
@@ -227,7 +256,11 @@ fn bad_compare_responses_are_errors() {
 #[test]
 fn only_states_with_new_remote_commits_need_a_fetch() {
     assert!(SyncState::FetchNeeded { new_commits: 1 }.needs_fetch());
-    assert!(SyncState::Diverged { ahead_by: 1, behind_by: 1 }.needs_fetch());
+    assert!(SyncState::Diverged {
+        ahead_by: 1,
+        behind_by: 1
+    }
+    .needs_fetch());
     for s in [
         SyncState::Current,
         SyncState::RemoteBehind { by: 2 },

@@ -135,7 +135,6 @@ impl Config {
     pub fn git_timeout(&self) -> Duration {
         Duration::from_secs(self.git.timeout_secs)
     }
-
 }
 
 /// Resolve the config file location from environment values.
@@ -147,9 +146,12 @@ pub fn config_path_from(xdg_config_home: Option<&str>, home: Option<&str>) -> Op
         Some(x) if !x.is_empty() && Path::new(x).is_absolute() => {
             Some(PathBuf::from(x).join("ares").join("config.toml"))
         }
-        _ => home
-            .filter(|h| !h.is_empty())
-            .map(|h| PathBuf::from(h).join(".config").join("ares").join("config.toml")),
+        _ => home.filter(|h| !h.is_empty()).map(|h| {
+            PathBuf::from(h)
+                .join(".config")
+                .join("ares")
+                .join("config.toml")
+        }),
     }
 }
 

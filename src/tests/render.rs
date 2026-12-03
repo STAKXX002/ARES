@@ -2,10 +2,10 @@ use crate::changes::diff;
 use crate::gh::activity::{Activity, Ci, SyncState};
 use crate::github::RepoRef;
 use crate::render::{changes, facts, github, github_online, repos, stale, status, RenderOptions};
-use crate::stale::{StaleItem, StaleReport};
 use crate::repo::{Remote, RemoteReport};
-use crate::store::ScanRecord;
 use crate::repo::{RepoReport, RepoState};
+use crate::stale::{StaleItem, StaleReport};
+use crate::store::ScanRecord;
 use crate::voice::Voice;
 use std::path::{Path, PathBuf};
 
@@ -118,7 +118,10 @@ fn empty_scan_reports_no_repositories() {
 
 #[test]
 fn scan_errors_become_plain_warnings() {
-    let errs = vec![(PathBuf::from("/root/locked"), "Permission denied".to_string())];
+    let errs = vec![(
+        PathBuf::from("/root/locked"),
+        "Permission denied".to_string(),
+    )];
     let out = repos(&[], &errs, &opts(Voice::Cheerful, false));
     assert!(out.contains("warning: could not read /root/locked: Permission denied"));
 }
@@ -191,7 +194,10 @@ fn control_characters_in_names_and_errors_are_neutralized() {
         rep("evil\x1b[31mred", Ok(st(0, Some(0)))),
         rep("bad\x07bell", Err("fatal:\x1b[2Jboom\nnext line".into())),
     ];
-    let errs = vec![(PathBuf::from("/tmp/\x1b]0;pwned\x07dir"), "denied\x1b[0m".to_string())];
+    let errs = vec![(
+        PathBuf::from("/tmp/\x1b]0;pwned\x07dir"),
+        "denied\x1b[0m".to_string(),
+    )];
     for v in Voice::ALL {
         let out = repos(&reports, &errs, &opts(v, false));
         assert!(
@@ -249,7 +255,13 @@ fn status_truncates_long_lists_with_a_count() {
 
 #[test]
 fn status_group_lines_are_identical_across_voices() {
-    let labels = ["conflicted:", "uncommitted:", "unpushed:", "behind:", "unreadable:"];
+    let labels = [
+        "conflicted:",
+        "uncommitted:",
+        "unpushed:",
+        "behind:",
+        "unreadable:",
+    ];
     let groups = |voice| -> Vec<String> {
         status(&sample(), &[], &opts(voice, false))
             .lines()
@@ -276,7 +288,11 @@ fn status_neutralizes_control_characters() {
 const T0: u64 = 1_700_000_000;
 
 fn scan(id: i64, at: u64, n: usize) -> ScanRecord {
-    ScanRecord { id, started_at: at, repo_count: n }
+    ScanRecord {
+        id,
+        started_at: at,
+        repo_count: n,
+    }
 }
 
 fn changes_for(before: &[RepoReport], after: &[RepoReport], voice: Voice) -> String {
@@ -350,7 +366,10 @@ fn flavored_voices_add_one_closing_remark_and_plain_adds_none() {
     let plain = changes_for(&b, &a, Voice::Plain);
     for v in [Voice::Cheerful, Voice::Deadpan] {
         let out = changes_for(&b, &a, v);
-        assert!(out.starts_with(plain.trim_end()), "{v:?} must keep every plain line");
+        assert!(
+            out.starts_with(plain.trim_end()),
+            "{v:?} must keep every plain line"
+        );
         assert!(out.len() > plain.len());
         assert!(out.is_ascii());
     }
@@ -378,15 +397,22 @@ fn changes_report_covers_the_remaining_groups() {
     let out = changes_for(&before, &after, Voice::Plain);
     assert!(out.contains("files changed:     files (2 -> 9)\n"), "{out}");
     assert!(out.contains("unpushed changed:  up (1 -> 4)\n"), "{out}");
-    assert!(out.contains("branch changed:    br (main -> (detached))\n"), "{out}");
+    assert!(
+        out.contains("branch changed:    br (main -> (detached))\n"),
+        "{out}"
+    );
     assert!(out.contains("unreadable now:    ok\n"), "{out}");
     assert!(out.contains("readable again:    bad\n"), "{out}");
 }
 
 #[test]
 fn changes_truncate_long_lists() {
-    let before: Vec<RepoReport> = (0..11).map(|i| rep(&format!("r{i:02}"), Ok(st(0, None)))).collect();
-    let after: Vec<RepoReport> = (0..11).map(|i| rep(&format!("r{i:02}"), Ok(st(1, None)))).collect();
+    let before: Vec<RepoReport> = (0..11)
+        .map(|i| rep(&format!("r{i:02}"), Ok(st(0, None))))
+        .collect();
+    let after: Vec<RepoReport> = (0..11)
+        .map(|i| rep(&format!("r{i:02}"), Ok(st(1, None))))
+        .collect();
     let out = changes_for(&before, &after, Voice::Plain);
     assert!(out.contains("r07 (1 files), +3 more"), "{out}");
 }
@@ -396,10 +422,16 @@ fn changes_neutralize_control_characters() {
     let before = vec![rep("evil\x1b[2Jname", Ok(st(0, None)))];
     let mut moved = st(0, None);
     moved.branch = Some("b\x07ell".into());
-    let after = vec![rep("evil\x1b[2Jname", Ok(moved)), rep("new\x1bone", Ok(st(0, None)))];
+    let after = vec![
+        rep("evil\x1b[2Jname", Ok(moved)),
+        rep("new\x1bone", Ok(st(0, None))),
+    ];
     for v in Voice::ALL {
         let out = changes_for(&before, &after, v);
-        assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{v:?}: {out:?}");
+        assert!(
+            !out.chars().any(|c| c.is_control() && c != '\n'),
+            "{v:?}: {out:?}"
+        );
         assert!(out.contains("evil?[2Jname (main -> b?ell)"));
         assert!(out.contains("new?one"));
     }
@@ -443,7 +475,8 @@ broken   ERROR: not a git repository second line
 fn github_report_for_nothing_and_for_one_repo() {
     assert_eq!(github(&[], &[]), "No repositories found.\n");
     let one = vec![remote_rep("solo", on_github("o", "n"))];
-    assert!(github(&one, &[]).starts_with("1 repository: 1 on GitHub, 0 with another remote, 0 with no remote.\n"));
+    assert!(github(&one, &[])
+        .starts_with("1 repository: 1 on GitHub, 0 with another remote, 0 with no remote.\n"));
 }
 
 #[test]
@@ -508,13 +541,47 @@ broken  ERROR: boom
 #[test]
 fn online_details_cover_each_ci_state_and_edge() {
     let cases = vec![
-        (activity(1, Some(1), Some(run("completed", Some("success"), "main"))), "1 open PR, 1 open issue, CI passing on main"),
-        (activity(0, Some(0), Some(run("in_progress", None, "dev"))), "0 open PRs, 0 open issues, CI running on dev"),
-        (activity(0, Some(0), Some(run("completed", Some("cancelled"), "main"))), "CI cancelled on main"),
+        (
+            activity(1, Some(1), Some(run("completed", Some("success"), "main"))),
+            "1 open PR, 1 open issue, CI passing on main",
+        ),
+        (
+            activity(0, Some(0), Some(run("in_progress", None, "dev"))),
+            "0 open PRs, 0 open issues, CI running on dev",
+        ),
+        (
+            activity(
+                0,
+                Some(0),
+                Some(run("completed", Some("cancelled"), "main")),
+            ),
+            "CI cancelled on main",
+        ),
         (activity(0, Some(0), None), "no CI runs"),
-        (Activity { prs_capped: true, open_prs: 100, open_issues: None, ..activity(0, None, None) }, "100+ open PRs, open issues unknown"),
-        (Activity { ci_error: Some("x".into()), ..activity(0, Some(0), None) }, "CI unavailable"),
-        (Activity { archived: true, fork: true, ..activity(0, Some(0), None) }, "archived, fork, 0 open PRs"),
+        (
+            Activity {
+                prs_capped: true,
+                open_prs: 100,
+                open_issues: None,
+                ..activity(0, None, None)
+            },
+            "100+ open PRs, open issues unknown",
+        ),
+        (
+            Activity {
+                ci_error: Some("x".into()),
+                ..activity(0, Some(0), None)
+            },
+            "CI unavailable",
+        ),
+        (
+            Activity {
+                archived: true,
+                fork: true,
+                ..activity(0, Some(0), None)
+            },
+            "archived, fork, 0 open PRs",
+        ),
     ];
     for (a, want) in cases {
         let reports = vec![remote_rep("r", on_github("o", "r"))];
@@ -549,7 +616,11 @@ fn mixed_results_show_per_repository_errors_and_a_count() {
         remote_rep("b", on_github("o", "b")),
     ];
     let online = vec![
-        Some(Ok(activity(0, Some(0), Some(run("completed", Some("success"), "main"))))),
+        Some(Ok(activity(
+            0,
+            Some(0),
+            Some(run("completed", Some("success"), "main")),
+        ))),
         Some(Err("gh: Not Found (HTTP 404)".to_string())),
     ];
     let out = github_online(&reports, &online, &[], T0);
@@ -583,15 +654,32 @@ fn online_report_neutralizes_text_that_came_from_the_network() {
 
 #[test]
 fn online_report_counts_failing_ci_and_open_prs_across_repositories() {
-    let reports: Vec<RemoteReport> = (0..4).map(|i| remote_rep(&format!("r{i}"), on_github("o", &format!("r{i}")))).collect();
+    let reports: Vec<RemoteReport> = (0..4)
+        .map(|i| remote_rep(&format!("r{i}"), on_github("o", &format!("r{i}"))))
+        .collect();
     let online = vec![
-        Some(Ok(activity(2, Some(0), Some(run("completed", Some("failure"), "main"))))),
-        Some(Ok(activity(0, Some(0), Some(run("completed", Some("timed_out"), "main"))))),
-        Some(Ok(activity(1, Some(0), Some(run("completed", Some("success"), "main"))))),
+        Some(Ok(activity(
+            2,
+            Some(0),
+            Some(run("completed", Some("failure"), "main")),
+        ))),
+        Some(Ok(activity(
+            0,
+            Some(0),
+            Some(run("completed", Some("timed_out"), "main")),
+        ))),
+        Some(Ok(activity(
+            1,
+            Some(0),
+            Some(run("completed", Some("success"), "main")),
+        ))),
         Some(Ok(activity(0, Some(0), None))),
     ];
     let out = github_online(&reports, &online, &[], T0);
-    assert!(out.contains("Checked 4 on GitHub: 2 with failing CI, 2 with open pull requests."), "{out}");
+    assert!(
+        out.contains("Checked 4 on GitHub: 2 with failing CI, 2 with open pull requests."),
+        "{out}"
+    );
 }
 
 fn synced(state: SyncState) -> Activity {
@@ -605,14 +693,29 @@ fn synced(state: SyncState) -> Activity {
 fn sync_states_are_described_in_plain_words() {
     let cases = [
         (SyncState::Current, "origin/main in sync"),
-        (SyncState::FetchNeeded { new_commits: 1 }, "GitHub has 1 new commit, fetch needed"),
-        (SyncState::FetchNeeded { new_commits: 7 }, "GitHub has 7 new commits, fetch needed"),
         (
-            SyncState::Diverged { ahead_by: 2, behind_by: 3 },
+            SyncState::FetchNeeded { new_commits: 1 },
+            "GitHub has 1 new commit, fetch needed",
+        ),
+        (
+            SyncState::FetchNeeded { new_commits: 7 },
+            "GitHub has 7 new commits, fetch needed",
+        ),
+        (
+            SyncState::Diverged {
+                ahead_by: 2,
+                behind_by: 3,
+            },
             "diverged from GitHub (it has 2 new, your last fetch has 3 it lacks)",
         ),
-        (SyncState::RemoteBehind { by: 4 }, "GitHub is 4 behind your last fetch (history rewritten?)"),
-        (SyncState::NotOnGitHub, "your last fetch of main is not on GitHub"),
+        (
+            SyncState::RemoteBehind { by: 4 },
+            "GitHub is 4 behind your last fetch (history rewritten?)",
+        ),
+        (
+            SyncState::NotOnGitHub,
+            "your last fetch of main is not on GitHub",
+        ),
         (SyncState::NoLocalCopy, "main never fetched"),
         (SyncState::Unavailable, "sync with GitHub unknown"),
     ];
@@ -640,12 +743,18 @@ fn the_headline_counts_repositories_that_need_a_fetch() {
         .collect();
     let online = vec![
         Some(Ok(synced(SyncState::FetchNeeded { new_commits: 2 }))),
-        Some(Ok(synced(SyncState::Diverged { ahead_by: 1, behind_by: 1 }))),
+        Some(Ok(synced(SyncState::Diverged {
+            ahead_by: 1,
+            behind_by: 1,
+        }))),
         Some(Ok(synced(SyncState::Current))),
         Some(Ok(synced(SyncState::RemoteBehind { by: 3 }))),
     ];
     let out = github_online(&reports, &online, &[], T0);
-    assert!(out.contains("0 with failing CI, 0 with open pull requests, 2 needing a fetch."), "{out}");
+    assert!(
+        out.contains("0 with failing CI, 0 with open pull requests, 2 needing a fetch."),
+        "{out}"
+    );
 }
 
 #[test]
@@ -699,14 +808,24 @@ mid  last commit 120 days ago, 3 uncommitted files, 2 unpushed commits
 no commits yet:  fresh
 unreadable:      broken
 ";
-    assert_eq!(stale(&stale_sample(), &[], &opts(Voice::Plain, false)), expected);
+    assert_eq!(
+        stale(&stale_sample(), &[], &opts(Voice::Plain, false)),
+        expected
+    );
 }
 
 #[test]
 fn stale_with_nothing_quiet_is_one_line() {
-    let r = StaleReport { days: 90, total: 3, ..StaleReport::default() };
+    let r = StaleReport {
+        days: 90,
+        total: 3,
+        ..StaleReport::default()
+    };
     let out = stale(&r, &[], &opts(Voice::Plain, false));
-    assert_eq!(out, "3 repositories: 3 active, 0 with no commit in 90+ days.\n");
+    assert_eq!(
+        out,
+        "3 repositories: 3 active, 0 with no commit in 90+ days.\n"
+    );
 }
 
 #[test]
@@ -718,13 +837,22 @@ fn stale_uses_singular_forms() {
         ..StaleReport::default()
     };
     let out = stale(&r, &[], &opts(Voice::Plain, false));
-    assert!(out.starts_with("1 repository: 0 active, 1 with no commit in 1+ days."), "{out}");
-    assert!(out.contains("x  last commit 1 day ago, 1 uncommitted file, 1 unpushed commit\n"), "{out}");
+    assert!(
+        out.starts_with("1 repository: 0 active, 1 with no commit in 1+ days."),
+        "{out}"
+    );
+    assert!(
+        out.contains("x  last commit 1 day ago, 1 uncommitted file, 1 unpushed commit\n"),
+        "{out}"
+    );
 }
 
 #[test]
 fn stale_for_no_repositories() {
-    assert_eq!(stale(&StaleReport::default(), &[], &opts(Voice::Cheerful, false)), "No repositories found.\n");
+    assert_eq!(
+        stale(&StaleReport::default(), &[], &opts(Voice::Cheerful, false)),
+        "No repositories found.\n"
+    );
 }
 
 #[test]
@@ -747,7 +875,10 @@ fn stale_lists_are_truncated_and_names_are_sanitized() {
     };
     for v in Voice::ALL {
         let out = stale(&evil, &[], &opts(v, false));
-        assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{v:?}: {out:?}");
+        assert!(
+            !out.chars().any(|c| c.is_control() && c != '\n'),
+            "{v:?}: {out:?}"
+        );
         assert!(out.contains("ev?[2Jil"));
     }
 }
@@ -766,6 +897,14 @@ fn stale_fact_lines_are_identical_across_voices_and_flavor_is_one_remark() {
 #[test]
 fn stale_shows_scan_warnings() {
     let errs = vec![(PathBuf::from("/x/locked"), "denied".to_string())];
-    let out = stale(&StaleReport { days: 90, total: 1, ..StaleReport::default() }, &errs, &opts(Voice::Plain, false));
+    let out = stale(
+        &StaleReport {
+            days: 90,
+            total: 1,
+            ..StaleReport::default()
+        },
+        &errs,
+        &opts(Voice::Plain, false),
+    );
     assert!(out.contains("warning: could not read /x/locked: denied"));
 }

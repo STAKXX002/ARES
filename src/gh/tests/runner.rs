@@ -14,7 +14,8 @@ fn repo(owner: &str, name: &str) -> RepoRef {
     }
 }
 
-const GET_PREFIX: &str = "api --method GET --hostname github.com -H Accept: application/vnd.github+json ";
+const GET_PREFIX: &str =
+    "api --method GET --hostname github.com -H Accept: application/vnd.github+json ";
 
 #[test]
 fn endpoints_are_built_from_validated_parts() {
@@ -25,11 +26,21 @@ fn endpoints_are_built_from_validated_parts() {
         "repos/STAKXX002/ARES/pulls?state=open&per_page=100"
     );
     assert_eq!(
-        Query::LatestRun { repo: &r, branch: None }.endpoint().unwrap(),
+        Query::LatestRun {
+            repo: &r,
+            branch: None
+        }
+        .endpoint()
+        .unwrap(),
         "repos/STAKXX002/ARES/actions/runs?per_page=1&exclude_pull_requests=true"
     );
     assert_eq!(
-        Query::LatestRun { repo: &r, branch: Some("main") }.endpoint().unwrap(),
+        Query::LatestRun {
+            repo: &r,
+            branch: Some("main")
+        }
+        .endpoint()
+        .unwrap(),
         "repos/STAKXX002/ARES/actions/runs?per_page=1&exclude_pull_requests=true&branch=main"
     );
 }
@@ -40,7 +51,10 @@ fn every_endpoint_stays_under_repos() {
     for q in [
         Query::Repo(&r),
         Query::OpenPulls(&r),
-        Query::LatestRun { repo: &r, branch: Some("dev-1.2") },
+        Query::LatestRun {
+            repo: &r,
+            branch: Some("dev-1.2"),
+        },
     ] {
         assert!(q.endpoint().unwrap().starts_with("repos/o/n"));
     }
@@ -64,12 +78,29 @@ fn invalid_parts_are_refused_before_anything_runs() {
         assert!(matches!(e, GhError::InvalidArgument(_)), "{r:?}: {e}");
     }
     let good = repo("o", "n");
-    for b in ["", "-x", ".hidden", "a/b", "a b", "a&b", "a?b", "a#b", "x\ny", &"a".repeat(101)] {
-        let q = Query::LatestRun { repo: &good, branch: Some(b) };
+    for b in [
+        "",
+        "-x",
+        ".hidden",
+        "a/b",
+        "a b",
+        "a&b",
+        "a?b",
+        "a#b",
+        "x\ny",
+        &"a".repeat(101),
+    ] {
+        let q = Query::LatestRun {
+            repo: &good,
+            branch: Some(b),
+        };
         let e = run(&gh.program, &q, T).unwrap_err();
         assert!(matches!(e, GhError::InvalidArgument(_)), "{b:?}: {e}");
     }
-    assert!(gh.calls().is_empty(), "gh must never be started for an invalid request");
+    assert!(
+        gh.calls().is_empty(),
+        "gh must never be started for an invalid request"
+    );
 }
 
 #[test]
@@ -88,7 +119,10 @@ fn no_request_can_carry_a_body_or_change_the_method() {
     for q in [
         Query::Repo(&r),
         Query::OpenPulls(&r),
-        Query::LatestRun { repo: &r, branch: Some("main") },
+        Query::LatestRun {
+            repo: &r,
+            branch: Some("main"),
+        },
     ] {
         run(&gh.program, &q, T).unwrap();
     }
@@ -96,7 +130,18 @@ fn no_request_can_carry_a_body_or_change_the_method() {
     assert_eq!(calls.len(), 3);
     for c in &calls {
         assert!(c.starts_with(GET_PREFIX), "{c}");
-        for forbidden in [" -f ", " -F ", "--field", "--raw-field", "--input", "POST", "PATCH", "PUT", "DELETE", "graphql"] {
+        for forbidden in [
+            " -f ",
+            " -F ",
+            "--field",
+            "--raw-field",
+            "--input",
+            "POST",
+            "PATCH",
+            "PUT",
+            "DELETE",
+            "graphql",
+        ] {
             assert!(!c.contains(forbidden), "{forbidden:?} in {c}");
         }
         // Exactly one request path, and it is the last argument.
@@ -106,7 +151,11 @@ fn no_request_can_carry_a_body_or_change_the_method() {
 
 #[test]
 fn http_errors_become_failed_with_the_message() {
-    let gh = FakeGh::new(&[Route::fail("repos/o/missing", 1, "gh: Not Found (HTTP 404)")]);
+    let gh = FakeGh::new(&[Route::fail(
+        "repos/o/missing",
+        1,
+        "gh: Not Found (HTTP 404)",
+    )]);
     let r = repo("o", "missing");
     match run(&gh.program, &Query::Repo(&r), T) {
         Err(GhError::Failed { message }) => {
@@ -133,9 +182,15 @@ fn tokens_in_error_output_never_reach_the_error_text() {
 
 #[test]
 fn long_error_text_is_truncated_to_one_line() {
-    let gh = FakeGh::new(&[Route::fail("repos/o/n", 1, &format!("line one\n{}", "x".repeat(2000)))]);
+    let gh = FakeGh::new(&[Route::fail(
+        "repos/o/n",
+        1,
+        &format!("line one\n{}", "x".repeat(2000)),
+    )]);
     let r = repo("o", "n");
-    let e = run(&gh.program, &Query::Repo(&r), T).unwrap_err().to_string();
+    let e = run(&gh.program, &Query::Repo(&r), T)
+        .unwrap_err()
+        .to_string();
     assert!(!e.contains('\n'));
     assert!(e.chars().count() <= 303, "{}", e.chars().count());
     assert!(e.ends_with("..."));
@@ -174,7 +229,11 @@ fn oversized_responses_are_rejected() {
 fn the_command_is_hardened() {
     let cmd = command(Path::new("gh"), "repos/o/n");
     let envs: Vec<(&OsStr, Option<&OsStr>)> = cmd.get_envs().collect();
-    let get = |k: &str| envs.iter().find(|(n, _)| *n == OsStr::new(k)).map(|(_, v)| *v);
+    let get = |k: &str| {
+        envs.iter()
+            .find(|(n, _)| *n == OsStr::new(k))
+            .map(|(_, v)| *v)
+    };
     assert_eq!(get("GH_PROMPT_DISABLED"), Some(Some(OsStr::new("1"))));
     assert_eq!(get("GH_NO_UPDATE_NOTIFIER"), Some(Some(OsStr::new("1"))));
     // `None` inside `Some` means the variable is explicitly removed.
@@ -190,7 +249,11 @@ const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 #[test]
 fn compare_endpoint_is_built_from_a_commit_id_and_a_branch() {
     let r = repo("o", "n");
-    let q = Query::Compare { repo: &r, base: SHA, head: "main" };
+    let q = Query::Compare {
+        repo: &r,
+        base: SHA,
+        head: "main",
+    };
     assert_eq!(
         q.endpoint().unwrap(),
         format!("repos/o/n/compare/{SHA}...main?per_page=1")
@@ -212,7 +275,11 @@ fn compare_refuses_anything_that_is_not_a_full_lowercase_commit_id() {
         &format!("{}\n", &SHA[..39]),
         &format!("{SHA}?x=1"),
     ] {
-        let q = Query::Compare { repo: &r, base, head: "main" };
+        let q = Query::Compare {
+            repo: &r,
+            base,
+            head: "main",
+        };
         let e = run(&gh.program, &q, T).unwrap_err();
         assert!(matches!(e, GhError::InvalidArgument(_)), "{base:?}: {e}");
     }
@@ -223,8 +290,14 @@ fn compare_refuses_anything_that_is_not_a_full_lowercase_commit_id() {
 fn compare_refuses_unsafe_branch_names() {
     let gh = FakeGh::new(&[Route::ok("repos/*", "{}")]);
     let r = repo("o", "n");
-    for head in ["", "a b", "a?b", "a#b", "a&b", "-x", ".x", "a..b", "x\ny", "a/b"] {
-        let q = Query::Compare { repo: &r, base: SHA, head };
+    for head in [
+        "", "a b", "a?b", "a#b", "a&b", "-x", ".x", "a..b", "x\ny", "a/b",
+    ] {
+        let q = Query::Compare {
+            repo: &r,
+            base: SHA,
+            head,
+        };
         let e = run(&gh.program, &q, T).unwrap_err();
         assert!(matches!(e, GhError::InvalidArgument(_)), "{head:?}: {e}");
     }
@@ -234,18 +307,37 @@ fn compare_refuses_unsafe_branch_names() {
 #[test]
 fn double_dots_are_never_allowed_in_a_branch_for_any_request() {
     let r = repo("o", "n");
-    let q = Query::LatestRun { repo: &r, branch: Some("a..b") };
+    let q = Query::LatestRun {
+        repo: &r,
+        branch: Some("a..b"),
+    };
     assert!(matches!(q.endpoint(), Err(GhError::InvalidArgument(_))));
-    assert!(Query::LatestRun { repo: &r, branch: Some("v1.2.3") }.endpoint().is_ok());
+    assert!(Query::LatestRun {
+        repo: &r,
+        branch: Some("v1.2.3")
+    }
+    .endpoint()
+    .is_ok());
 }
 
 #[test]
 fn a_compare_request_is_one_get_like_the_others() {
     let gh = FakeGh::new(&[Route::ok("repos/o/n/compare/*", "{}")]);
     let r = repo("o", "n");
-    run(&gh.program, &Query::Compare { repo: &r, base: SHA, head: "main" }, T).unwrap();
+    run(
+        &gh.program,
+        &Query::Compare {
+            repo: &r,
+            base: SHA,
+            head: "main",
+        },
+        T,
+    )
+    .unwrap();
     assert_eq!(
         gh.calls(),
-        vec![format!("{GET_PREFIX}repos/o/n/compare/{SHA}...main?per_page=1")]
+        vec![format!(
+            "{GET_PREFIX}repos/o/n/compare/{SHA}...main?per_page=1"
+        )]
     );
 }

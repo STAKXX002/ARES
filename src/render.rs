@@ -80,7 +80,10 @@ pub fn repos(
 ) -> String {
     let summary = Summary::from_reports(reports);
     let mut out: Vec<String> = Vec::new();
-    out.push(opts.voice.headline(&summary, seed_from("headline", opts.day)));
+    out.push(
+        opts.voice
+            .headline(&summary, seed_from("headline", opts.day)),
+    );
 
     let shown: Vec<&RepoReport> = reports
         .iter()
@@ -150,7 +153,11 @@ fn activity_details(a: &Activity, now: u64) -> String {
     p.push(if a.prs_capped {
         format!("{}+ open PRs", a.open_prs)
     } else {
-        format!("{} open {}", a.open_prs, if a.open_prs == 1 { "PR" } else { "PRs" })
+        format!(
+            "{} open {}",
+            a.open_prs,
+            if a.open_prs == 1 { "PR" } else { "PRs" }
+        )
     });
     p.push(match a.open_issues {
         Some(n) => format!("{} open {}", n, if n == 1 { "issue" } else { "issues" }),
@@ -227,7 +234,10 @@ pub fn github_online(
     };
 
     if let Some(msg) = uniform_error {
-        out.push(format!("GitHub could not be queried: {}", clean(&single_line(msg))));
+        out.push(format!(
+            "GitHub could not be queried: {}",
+            clean(&single_line(msg))
+        ));
     } else if checked > 0 {
         let ok: Vec<&Activity> = results.iter().filter_map(|r| r.as_ref().ok()).collect();
         let failing = ok
@@ -302,7 +312,11 @@ fn count(n: u64, one: &str, many: &str) -> String {
 }
 
 /// Render the `stale` report: repositories whose newest commit is old.
-pub fn stale(report: &StaleReport, scan_errors: &[(PathBuf, String)], opts: &RenderOptions) -> String {
+pub fn stale(
+    report: &StaleReport,
+    scan_errors: &[(PathBuf, String)],
+    opts: &RenderOptions,
+) -> String {
     let mut out: Vec<String> = Vec::new();
     if report.total == 0 {
         out.push("No repositories found.".to_string());
@@ -319,7 +333,10 @@ pub fn stale(report: &StaleReport, scan_errors: &[(PathBuf, String)], opts: &Ren
             report.days
         );
         if !report.no_commits.is_empty() {
-            head.push_str(&format!(", {} without any commits", report.no_commits.len()));
+            head.push_str(&format!(
+                ", {} without any commits",
+                report.no_commits.len()
+            ));
         }
         if !report.unreadable.is_empty() {
             head.push_str(&format!(", {} could not be read", report.unreadable.len()));
@@ -413,7 +430,9 @@ pub fn status(
     opts: &RenderOptions,
 ) -> String {
     let summary = Summary::from_reports(reports);
-    let mut out: Vec<String> = vec![opts.voice.headline(&summary, seed_from("headline", opts.day))];
+    let mut out: Vec<String> = vec![opts
+        .voice
+        .headline(&summary, seed_from("headline", opts.day))];
 
     let mut conflicted = Vec::new();
     let mut uncommitted = Vec::new();
@@ -549,7 +568,10 @@ pub fn changes(
     }
 
     let total = found.added.len() + found.removed.len() + found.changes.len();
-    if let Some(remark) = opts.voice.changes_remark(total, seed_from("remark", opts.day)) {
+    if let Some(remark) = opts
+        .voice
+        .changes_remark(total, seed_from("remark", opts.day))
+    {
         out.push(String::new());
         out.push(remark);
     }
@@ -634,7 +656,12 @@ pub fn github(reports: &[RemoteReport], scan_errors: &[(PathBuf, String)]) -> St
             .min(MAX_NAME_WIDTH);
         out.push(String::new());
         for r in reports {
-            out.push(format!("{:<nw$}  {}", clean(&r.name), remote_text(r), nw = name_w));
+            out.push(format!(
+                "{:<nw$}  {}",
+                clean(&r.name),
+                remote_text(r),
+                nw = name_w
+            ));
         }
     }
     push_scan_warnings(&mut out, scan_errors);

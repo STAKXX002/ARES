@@ -152,12 +152,33 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
                 }
                 Command::Changes
             }
-            "repos" => Command::Repos(parse_scan_args(&rest[1..], "repos", Allowed { dirty: true, ..Allowed::NONE })?),
+            "repos" => Command::Repos(parse_scan_args(
+                &rest[1..],
+                "repos",
+                Allowed {
+                    dirty: true,
+                    ..Allowed::NONE
+                },
+            )?),
             "status" => Command::Status(parse_scan_args(&rest[1..], "status", Allowed::NONE)?),
             "scan" => Command::Scan(parse_scan_args(&rest[1..], "scan", Allowed::NONE)?),
-            "stale" => Command::Stale(parse_scan_args(&rest[1..], "stale", Allowed { days: true, ..Allowed::NONE })?),
+            "stale" => Command::Stale(parse_scan_args(
+                &rest[1..],
+                "stale",
+                Allowed {
+                    days: true,
+                    ..Allowed::NONE
+                },
+            )?),
             "ask" => Command::Ask(parse_ask(&rest[1..])?),
-            "github" => Command::Github(parse_scan_args(&rest[1..], "github", Allowed { online: true, ..Allowed::NONE })?),
+            "github" => Command::Github(parse_scan_args(
+                &rest[1..],
+                "github",
+                Allowed {
+                    online: true,
+                    ..Allowed::NONE
+                },
+            )?),
             other => {
                 return Err(cli_err(format!(
                     "unknown command '{}'. Available commands: {}",
@@ -236,7 +257,12 @@ fn parse_scan_args(
             out.dirty_only = true;
         } else if a == "--online" && allowed.online {
             out.online = true;
-        } else if let Some(v) = allowed.days.then(|| take_value(a, "--days", args, &mut i)).transpose()?.flatten() {
+        } else if let Some(v) = allowed
+            .days
+            .then(|| take_value(a, "--days", args, &mut i))
+            .transpose()?
+            .flatten()
+        {
             out.days = Some(
                 v.parse::<u64>()
                     .ok()

@@ -1,14 +1,14 @@
 //! Shared helpers for tests.
 
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -23,12 +23,8 @@ impl TempDir {
             .unwrap()
             .as_nanos();
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "ares-test-{}-{}-{}",
-            std::process::id(),
-            n,
-            nanos
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("ares-test-{}-{}-{}", std::process::id(), n, nanos));
         fs::create_dir_all(&dir).unwrap();
         TempDir(dir)
     }
@@ -125,10 +121,16 @@ impl FakeGh {
         for r in routes {
             script.push_str(&format!("  {})\n", r.pattern));
             if !r.stdout.is_empty() {
-                script.push_str(&format!("    cat <<'__ARES_OUT__'\n{}\n__ARES_OUT__\n", r.stdout));
+                script.push_str(&format!(
+                    "    cat <<'__ARES_OUT__'\n{}\n__ARES_OUT__\n",
+                    r.stdout
+                ));
             }
             if !r.stderr.is_empty() {
-                script.push_str(&format!("    cat >&2 <<'__ARES_ERR__'\n{}\n__ARES_ERR__\n", r.stderr));
+                script.push_str(&format!(
+                    "    cat >&2 <<'__ARES_ERR__'\n{}\n__ARES_ERR__\n",
+                    r.stderr
+                ));
             }
             script.push_str(&format!("    exit {} ;;\n", r.code));
         }
@@ -231,7 +233,9 @@ impl FakeHttp {
                         Ok(n) => buf.extend_from_slice(&chunk[..n]),
                     }
                 }
-                log.lock().unwrap().push(String::from_utf8_lossy(&buf).into_owned());
+                log.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf).into_owned());
                 match behavior {
                     Behavior::Raw(bytes) => {
                         let _ = stream.write_all(&bytes);

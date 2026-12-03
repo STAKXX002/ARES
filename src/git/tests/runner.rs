@@ -46,7 +46,11 @@ fn modified_and_untracked_files_are_reported() {
 #[test]
 fn staged_rename_is_reported_with_original_path() {
     let t = init_repo();
-    commit_file(&t, "old.txt", "some content that is long enough to detect a rename\n");
+    commit_file(
+        &t,
+        "old.txt",
+        "some content that is long enough to detect a rename\n",
+    );
     git(t.path(), &["mv", "old.txt", "new.txt"]);
     let s = status_of(&t);
     assert_eq!(s.entries.len(), 1);

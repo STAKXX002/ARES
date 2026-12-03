@@ -169,7 +169,10 @@ fn local_facts(i: usize, r: &RepoReport, raw: &mut Vec<Raw>) {
         raw.push((
             Kind::Conflicted,
             Some(i),
-            format!("has {} conflicted.", plural(s.conflicted as u64, "file", "files")),
+            format!(
+                "has {} conflicted.",
+                plural(s.conflicted as u64, "file", "files")
+            ),
         ));
     }
     if s.changed_files > 0 {
@@ -189,7 +192,10 @@ fn local_facts(i: usize, r: &RepoReport, raw: &mut Vec<Raw>) {
         raw.push((
             Kind::Unpushed,
             Some(i),
-            format!("has {} not yet pushed to its upstream.", plural(a as u64, "commit", "commits")),
+            format!(
+                "has {} not yet pushed to its upstream.",
+                plural(a as u64, "commit", "commits")
+            ),
         ));
     }
     if let Some(b) = s.behind.filter(|b| *b > 0) {
@@ -203,7 +209,11 @@ fn local_facts(i: usize, r: &RepoReport, raw: &mut Vec<Raw>) {
         ));
     }
     if s.detached {
-        raw.push((Kind::Detached, Some(i), "is on a detached HEAD.".to_string()));
+        raw.push((
+            Kind::Detached,
+            Some(i),
+            "is on a detached HEAD.".to_string(),
+        ));
     }
     if s.unborn {
         raw.push((Kind::NoCommits, Some(i), "has no commits yet.".to_string()));
@@ -249,7 +259,10 @@ fn online_facts(i: usize, result: &Result<Activity, String>, raw: &mut Vec<Raw>)
         let text = if a.prs_capped {
             format!("has {} or more open pull requests.", a.open_prs)
         } else {
-            format!("has {} open.", plural(a.open_prs as u64, "pull request", "pull requests"))
+            format!(
+                "has {} open.",
+                plural(a.open_prs as u64, "pull request", "pull requests")
+            )
         };
         raw.push((Kind::OpenPrs, Some(i), text));
     }
@@ -295,7 +308,10 @@ pub fn build_with(
         (
             Kind::Summary,
             None,
-            format!("{} scanned.", plural(reports.len() as u64, "repository was", "repositories were")),
+            format!(
+                "{} scanned.",
+                plural(reports.len() as u64, "repository was", "repositories were")
+            ),
         ),
         (
             Kind::Summary,
@@ -330,7 +346,10 @@ pub fn build_with(
             raw.push((
                 Kind::Quiet,
                 Some(i),
-                format!("has had no commit for {}.", plural(item.age_days, "day", "days")),
+                format!(
+                    "has had no commit for {}.",
+                    plural(item.age_days, "day", "days")
+                ),
             ));
         }
     }

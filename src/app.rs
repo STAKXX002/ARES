@@ -6,15 +6,15 @@
 use crate::ai::ask as ai_ask;
 use crate::ai::ollama::{Ollama, Settings as OllamaSettings};
 use crate::ai::payload;
-use crate::cli::{self, AskArgs, Command, Global, ReposArgs};
 use crate::changes;
+use crate::cli::{self, AskArgs, Command, Global, ReposArgs};
 use crate::config::{self, Config};
 use crate::discovery;
 use crate::facts;
-use crate::gh::activity::Activity;
 use crate::gh;
-use crate::render::{self, RenderOptions};
+use crate::gh::activity::Activity;
 use crate::github::RepoRef;
+use crate::render::{self, RenderOptions};
 use crate::repo::{self, Remote};
 use crate::stale;
 use crate::store::Store;
@@ -93,7 +93,10 @@ fn load_config(global: &Global, env: &Env) -> Result<(Config, Option<PathBuf>, b
     let (path, explicit) = match &global.config_path {
         Some(p) => (Some(abs(p, &env.cwd)), true),
         None => (
-            config::config_path_from(env.xdg_config_home.as_deref(), env.home.as_deref().and_then(Path::to_str)),
+            config::config_path_from(
+                env.xdg_config_home.as_deref(),
+                env.home.as_deref().and_then(Path::to_str),
+            ),
             false,
         ),
     };
@@ -104,7 +107,8 @@ fn load_config(global: &Global, env: &Env) -> Result<(Config, Option<PathBuf>, b
             if explicit && !exists {
                 return Err(format!("config file not found: {}", p.display()));
             }
-            let cfg = Config::load(&p, env.home.as_deref()).map_err(|e| format!("config error: {e}"))?;
+            let cfg =
+                Config::load(&p, env.home.as_deref()).map_err(|e| format!("config error: {e}"))?;
             Ok((cfg, Some(p), exists))
         }
     }
@@ -121,7 +125,11 @@ fn abs(p: &Path, cwd: &Path) -> PathBuf {
 fn resolve_voice(global: &Global, cfg: &Config) -> Result<Voice, String> {
     let name = global.voice.as_deref().unwrap_or(&cfg.ui.voice);
     Voice::from_name(name).ok_or_else(|| {
-        format!("unknown voice '{}'. Available voices: {}", name, Voice::names())
+        format!(
+            "unknown voice '{}'. Available voices: {}",
+            name,
+            Voice::names()
+        )
     })
 }
 
@@ -153,7 +161,11 @@ fn cmd_config(global: &Global, env: &Env, out: &mut dyn Write, err: &mut dyn Wri
     let _ = writeln!(out, "ui.animate:         {}", cfg.ui.animate);
     let _ = writeln!(out, "scan.roots:         {roots}");
     let _ = writeln!(out, "scan.max_depth:     {}", cfg.scan.max_depth);
-    let _ = writeln!(out, "scan.exclude_dirs:  {}", cfg.scan.exclude_dirs.join(", "));
+    let _ = writeln!(
+        out,
+        "scan.exclude_dirs:  {}",
+        cfg.scan.exclude_dirs.join(", ")
+    );
     let _ = writeln!(out, "git.timeout_secs:   {}", cfg.git.timeout_secs);
     let _ = writeln!(out, "git.max_parallel:   {}", cfg.git.max_parallel);
     let _ = writeln!(out, "stale.days:         {}", cfg.stale.days);
@@ -281,7 +293,11 @@ fn cmd_status(
         day: env.now_secs / 86_400,
         dirty_only: false,
     };
-    let _ = write!(out, "{}", render::status(&scan.reports, &scan.errors, &opts));
+    let _ = write!(
+        out,
+        "{}",
+        render::status(&scan.reports, &scan.errors, &opts)
+    );
     0
 }
 
@@ -301,7 +317,11 @@ fn cmd_scan(
         day: env.now_secs / 86_400,
         dirty_only: false,
     };
-    let _ = write!(out, "{}", render::status(&scan.reports, &scan.errors, &opts));
+    let _ = write!(
+        out,
+        "{}",
+        render::status(&scan.reports, &scan.errors, &opts)
+    );
 
     let db = match config::data_path_from(
         env.xdg_data_home.as_deref(),
@@ -353,7 +373,11 @@ fn cmd_scan(
 }
 
 fn plural_repos(n: usize) -> String {
-    format!("{} {}", n, if n == 1 { "repository" } else { "repositories" })
+    format!(
+        "{} {}",
+        n,
+        if n == 1 { "repository" } else { "repositories" }
+    )
 }
 
 fn cmd_changes(global: &Global, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
@@ -447,7 +471,8 @@ fn online_activity(
     env: &Env,
     include: &dyn Fn(usize) -> bool,
 ) -> Vec<Option<Result<Activity, String>>> {
-    let wanted = |i: usize, r: &repo::RemoteReport| matches!(&r.remote, Ok(Remote::GitHub(_))) && include(i);
+    let wanted =
+        |i: usize, r: &repo::RemoteReport| matches!(&r.remote, Ok(Remote::GitHub(_))) && include(i);
     let on_github: Vec<(PathBuf, RepoRef)> = reports
         .iter()
         .enumerate()
@@ -467,8 +492,13 @@ fn online_activity(
         .zip(local)
         .map(|((_, repo), origin_refs)| gh::fetch::Target { repo, origin_refs })
         .collect();
-    let mut fetched = gh::fetch::fetch_all(&env.gh_program, &targets, GH_TIMEOUT, p.cfg.git.max_parallel)
-        .into_iter();
+    let mut fetched = gh::fetch::fetch_all(
+        &env.gh_program,
+        &targets,
+        GH_TIMEOUT,
+        p.cfg.git.max_parallel,
+    )
+    .into_iter();
     let online: Vec<_> = reports
         .iter()
         .enumerate()
@@ -532,7 +562,13 @@ fn cmd_stale(
     0
 }
 
-fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+fn cmd_ask(
+    global: &Global,
+    args: &AskArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
     let scan_args = ReposArgs {
         roots: args.roots.clone(),
         ..ReposArgs::default()
@@ -547,8 +583,14 @@ fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err:
     let model = args.model.clone().unwrap_or_else(|| p.cfg.ai.model.clone());
     if !args.dry_run && model.is_empty() {
         let _ = writeln!(err, "ares: no model is chosen.");
-        let _ = writeln!(err, "Set `model` under [ai] in the config file, or pass --model NAME.");
-        let _ = writeln!(err, "`ollama list` shows the models installed on this machine.");
+        let _ = writeln!(
+            err,
+            "Set `model` under [ai] in the config file, or pass --model NAME."
+        );
+        let _ = writeln!(
+            err,
+            "`ollama list` shows the models installed on this machine."
+        );
         return 1;
     }
 
@@ -557,7 +599,9 @@ fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err:
     let workers = p.cfg.git.max_parallel;
 
     let reports = repo::inspect_all(&p.found.repos, timeout, workers);
-    let last = repo::par_map(&p.found.repos, workers, |path| repo::last_commit_time(path, timeout));
+    let last = repo::par_map(&p.found.repos, workers, |path| {
+        repo::last_commit_time(path, timeout)
+    });
     let paired: Vec<_> = reports.iter().cloned().zip(last).collect();
     let stale_report = stale::classify(&paired, env.now_secs, p.cfg.stale.days);
     let scanned = started.elapsed();
@@ -568,7 +612,11 @@ fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err:
         .iter()
         .map(|r| repo::origin_of(&r.remote, &p.cfg.github.accounts))
         .collect();
-    if p.cfg.github.accounts.is_empty() && remotes.iter().any(|r| matches!(&r.remote, Ok(Remote::GitHub(_)))) {
+    if p.cfg.github.accounts.is_empty()
+        && remotes
+            .iter()
+            .any(|r| matches!(&r.remote, Ok(Remote::GitHub(_))))
+    {
         let _ = writeln!(
             err,
             "ares: tip: list your GitHub accounts under [github] accounts in the config file, so clones of other people's projects are not reported as neglected."
@@ -578,7 +626,9 @@ fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err:
     // Clones of other accounts' projects are not looked up on GitHub: their
     // activity is not reported, so the requests would only cost time.
     let online = if args.online {
-        Some(online_activity(&p, &remotes, env, &|i| origins[i] != repo::Origin::Other))
+        Some(online_activity(&p, &remotes, env, &|i| {
+            origins[i] != repo::Origin::Other
+        }))
     } else {
         None
     };
@@ -627,12 +677,23 @@ fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err:
         None
     };
     let asked = Instant::now();
-    let result = ai_ask::ask_with(&payload.text, &facts, args.alias, args.show_rejected, &ollama, &mut |c| {
-        if let Some(line) = ai_ask::render_statement(c, &facts, args.alias) {
-            type_out(out, &line, typing);
-        }
-    });
-    let _ = writeln!(err, "ares: the model took {:.1}s.", asked.elapsed().as_secs_f64());
+    let result = ai_ask::ask_with(
+        &payload.text,
+        &facts,
+        args.alias,
+        args.show_rejected,
+        &ollama,
+        &mut |c| {
+            if let Some(line) = ai_ask::render_statement(c, &facts, args.alias) {
+                type_out(out, &line, typing);
+            }
+        },
+    );
+    let _ = writeln!(
+        err,
+        "ares: the model took {:.1}s.",
+        asked.elapsed().as_secs_f64()
+    );
     match result {
         Ok(ai_ask::Asked {
             outcome: ai_ask::Outcome::Answered { shown, rejected },
@@ -640,9 +701,19 @@ fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err:
             cut_off,
         }) => {
             if cut_off {
-                let _ = writeln!(err, "ares: the model's answer was cut off; only its finished statements are shown.");
+                let _ = writeln!(
+                    err,
+                    "ares: the model's answer was cut off; only its finished statements are shown."
+                );
             }
-            let tail = ai_ask::render_tail(&shown, streamed, &rejected, &facts, args.alias, ollama.model());
+            let tail = ai_ask::render_tail(
+                &shown,
+                streamed,
+                &rejected,
+                &facts,
+                args.alias,
+                ollama.model(),
+            );
             type_out(out, &tail, typing);
             0
         }
@@ -652,7 +723,11 @@ fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err:
         }) => {
             let _ = writeln!(err, "ares: the model's answer could not be used: {reason}.");
             if !rejected.is_empty() {
-                let _ = write!(err, "{}", ai_ask::render_rejections(&rejected, &facts, args.alias));
+                let _ = write!(
+                    err,
+                    "{}",
+                    ai_ask::render_rejections(&rejected, &facts, args.alias)
+                );
             }
             let _ = writeln!(err, "ares: showing the measured facts instead.");
             let _ = write!(out, "{}", ai_ask::render_facts(&facts));
@@ -660,7 +735,10 @@ fn cmd_ask(global: &Global, args: &AskArgs, env: &Env, out: &mut dyn Write, err:
         }
         Err(e) => {
             let _ = writeln!(err, "ares: {e}");
-            let _ = writeln!(err, "Without a model, `ares status` and `ares stale` show the same measured facts.");
+            let _ = writeln!(
+                err,
+                "Without a model, `ares status` and `ares stale` show the same measured facts."
+            );
             1
         }
     }
@@ -689,10 +767,22 @@ fn type_out(out: &mut dyn Write, text: &str, delay: Option<Duration>) {
     let _ = out.flush();
 }
 
-fn print_dry_run(args: &AskArgs, facts: &facts::Facts, payload: &payload::Payload, out: &mut dyn Write) {
-    let _ = writeln!(out, "Dry run: nothing was sent anywhere. Below is exactly what a model would receive.");
+fn print_dry_run(
+    args: &AskArgs,
+    facts: &facts::Facts,
+    payload: &payload::Payload,
+    out: &mut dyn Write,
+) {
+    let _ = writeln!(
+        out,
+        "Dry run: nothing was sent anywhere. Below is exactly what a model would receive."
+    );
     let _ = writeln!(out);
-    let _ = writeln!(out, "Facts:             {} included, {} left out", payload.included, payload.omitted);
+    let _ = writeln!(
+        out,
+        "Facts:             {} included, {} left out",
+        payload.included, payload.omitted
+    );
     let _ = writeln!(
         out,
         "Size:              {} bytes, about {} tokens (an estimate)",
@@ -702,7 +792,11 @@ fn print_dry_run(args: &AskArgs, facts: &facts::Facts, payload: &payload::Payloa
     let _ = writeln!(
         out,
         "Repository names:  {}",
-        if args.alias { "replaced with R1, R2, ..." } else { "real names" }
+        if args.alias {
+            "replaced with R1, R2, ..."
+        } else {
+            "real names"
+        }
     );
     let _ = writeln!(
         out,
@@ -721,7 +815,10 @@ fn print_dry_run(args: &AskArgs, facts: &facts::Facts, payload: &payload::Payloa
     if args.alias && !facts.names.is_empty() {
         const SHOWN: usize = 50;
         let _ = writeln!(out);
-        let _ = writeln!(out, "Alias key (this stays on your machine and is never part of the payload):");
+        let _ = writeln!(
+            out,
+            "Alias key (this stays on your machine and is never part of the payload):"
+        );
         for (i, name) in facts.names.iter().take(SHOWN).enumerate() {
             let _ = writeln!(out, "  R{} = {}", i + 1, name);
         }

@@ -189,17 +189,24 @@ impl Ollama {
         let body = request_body(&self.settings, prompt, format);
         let mut a = Attempt::default();
         let mut pending: Vec<u8> = Vec::new();
-        let status = post_json_stream(addr, "/api/generate", &body, self.settings.timeout, MAX_RESPONSE, &mut |status, bytes| {
-            if status != 200 {
-                a.error_body.extend_from_slice(bytes);
-                return;
-            }
-            pending.extend_from_slice(bytes);
-            while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
-                let line: Vec<u8> = pending.drain(..=pos).collect();
-                a.take_line(&line, on_text);
-            }
-        })
+        let status = post_json_stream(
+            addr,
+            "/api/generate",
+            &body,
+            self.settings.timeout,
+            MAX_RESPONSE,
+            &mut |status, bytes| {
+                if status != 200 {
+                    a.error_body.extend_from_slice(bytes);
+                    return;
+                }
+                pending.extend_from_slice(bytes);
+                while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+                    let line: Vec<u8> = pending.drain(..=pos).collect();
+                    a.take_line(&line, on_text);
+                }
+            },
+        )
         .map_err(|e| self.map_http(e))?;
         if !pending.is_empty() {
             let line = std::mem::take(&mut pending);
@@ -212,12 +219,20 @@ impl Ollama {
     /// Send `prompt` and return the model's reply, calling `on_text` with each
     /// piece of text as it arrives. A reply cut off at the length limit is
     /// returned with `truncated` set, so what was written can still be used.
-    pub fn complete_stream(&self, prompt: &str, on_text: &mut dyn FnMut(&str)) -> Result<Reply, BackendError> {
+    pub fn complete_stream(
+        &self,
+        prompt: &str,
+        on_text: &mut dyn FnMut(&str),
+    ) -> Result<Reply, BackendError> {
         let mut a = self.stream_once(prompt, schema(), on_text)?;
 
         // An older server may not accept a JSON schema for `format`. Ask again
         // for plain JSON mode.
-        if a.status == 400 && error_text(&a.error_body).to_ascii_lowercase().contains("format") {
+        if a.status == 400
+            && error_text(&a.error_body)
+                .to_ascii_lowercase()
+                .contains("format")
+        {
             a = self.stream_once(prompt, json!("json"), on_text)?;
         }
 
@@ -238,10 +253,16 @@ impl Ollama {
                     truncated: a.truncated,
                 })
             }
-            404 if error_text(&a.error_body).to_ascii_lowercase().contains("not found") => {
+            404 if error_text(&a.error_body)
+                .to_ascii_lowercase()
+                .contains("not found") =>
+            {
                 Err(BackendError::ModelMissing(self.settings.model.clone()))
             }
-            other => Err(BackendError::Failed(format!("status {other}: {}", error_text(&a.error_body)))),
+            other => Err(BackendError::Failed(format!(
+                "status {other}: {}",
+                error_text(&a.error_body)
+            ))),
         }
     }
 

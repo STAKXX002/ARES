@@ -75,8 +75,12 @@ pub fn diff(previous: &[RepoReport], current: &[RepoReport]) -> Changes {
             (Err(_), Err(_)) => {}
             (Ok(p), Ok(c)) => {
                 match (p.is_dirty(), c.is_dirty()) {
-                    (false, true) => push(Change::BecameDirty { files: c.changed_files }),
-                    (true, false) => push(Change::BecameClean { was: p.changed_files }),
+                    (false, true) => push(Change::BecameDirty {
+                        files: c.changed_files,
+                    }),
+                    (true, false) => push(Change::BecameClean {
+                        was: p.changed_files,
+                    }),
                     (true, true) if p.changed_files != c.changed_files => {
                         push(Change::FilesChanged {
                             from: p.changed_files,

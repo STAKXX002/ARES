@@ -81,10 +81,22 @@ fn summary_counts_each_category() {
 
 #[test]
 fn plain_headline_is_exact_and_neutral() {
-    let none = Summary { total: 0, tidy: 0, dirty: 0, unpushed: 0, errors: 0 };
+    let none = Summary {
+        total: 0,
+        tidy: 0,
+        dirty: 0,
+        unpushed: 0,
+        errors: 0,
+    };
     assert_eq!(Voice::Plain.headline(&none, 0), "No repositories found.");
 
-    let one = Summary { total: 1, tidy: 0, dirty: 1, unpushed: 0, errors: 0 };
+    let one = Summary {
+        total: 1,
+        tidy: 0,
+        dirty: 1,
+        unpushed: 0,
+        errors: 0,
+    };
     assert_eq!(
         Voice::Plain.headline(&one, 0),
         "1 repository: 1 with uncommitted changes, 0 with unpushed commits."
@@ -129,7 +141,13 @@ fn flavored_voices_also_state_tidy_count() {
 
 #[test]
 fn all_good_headline_states_the_total() {
-    let s = Summary { total: 4, tidy: 4, dirty: 0, unpushed: 0, errors: 0 };
+    let s = Summary {
+        total: 4,
+        tidy: 4,
+        dirty: 0,
+        unpushed: 0,
+        errors: 0,
+    };
     for v in Voice::ALL {
         for seed in 0..32 {
             assert!(numbers(&v.headline(&s, seed)).contains(&4), "{v:?}");
@@ -152,7 +170,13 @@ fn read_errors_are_stated_plainly_in_every_voice() {
 
 #[test]
 fn zero_repos_is_handled_in_every_voice() {
-    let s = Summary { total: 0, tidy: 0, dirty: 0, unpushed: 0, errors: 0 };
+    let s = Summary {
+        total: 0,
+        tidy: 0,
+        dirty: 0,
+        unpushed: 0,
+        errors: 0,
+    };
     for v in Voice::ALL {
         let h = v.headline(&s, 7);
         assert!(h.contains("No repositories found"), "{v:?}: {h}");
@@ -179,9 +203,27 @@ fn output_is_deterministic_for_a_seed_and_varies_across_seeds() {
 
 #[test]
 fn footers_depend_on_what_is_pending() {
-    let good = Summary { total: 3, tidy: 3, dirty: 0, unpushed: 0, errors: 0 };
-    let dirty = Summary { total: 3, tidy: 1, dirty: 2, unpushed: 0, errors: 0 };
-    let unpushed = Summary { total: 3, tidy: 2, dirty: 0, unpushed: 1, errors: 0 };
+    let good = Summary {
+        total: 3,
+        tidy: 3,
+        dirty: 0,
+        unpushed: 0,
+        errors: 0,
+    };
+    let dirty = Summary {
+        total: 3,
+        tidy: 1,
+        dirty: 2,
+        unpushed: 0,
+        errors: 0,
+    };
+    let unpushed = Summary {
+        total: 3,
+        tidy: 2,
+        dirty: 0,
+        unpushed: 1,
+        errors: 0,
+    };
     for v in [Voice::Cheerful, Voice::Deadpan] {
         assert_eq!(v.footer(&good, 1), None, "{v:?}");
         assert!(v.footer(&dirty, 1).is_some(), "{v:?}");
@@ -217,10 +259,34 @@ fn conflicts_and_errors_never_get_flavor() {
 fn all_wording_is_plain_ascii() {
     let sums = [
         summary(),
-        Summary { total: 4, tidy: 4, dirty: 0, unpushed: 0, errors: 0 },
-        Summary { total: 0, tidy: 0, dirty: 0, unpushed: 0, errors: 0 },
-        Summary { total: 3, tidy: 2, dirty: 0, unpushed: 1, errors: 0 },
-        Summary { total: 3, tidy: 1, dirty: 2, unpushed: 0, errors: 0 },
+        Summary {
+            total: 4,
+            tidy: 4,
+            dirty: 0,
+            unpushed: 0,
+            errors: 0,
+        },
+        Summary {
+            total: 0,
+            tidy: 0,
+            dirty: 0,
+            unpushed: 0,
+            errors: 0,
+        },
+        Summary {
+            total: 3,
+            tidy: 2,
+            dirty: 0,
+            unpushed: 1,
+            errors: 0,
+        },
+        Summary {
+            total: 3,
+            tidy: 1,
+            dirty: 2,
+            unpushed: 0,
+            errors: 0,
+        },
     ];
     let big = report("big", Ok(state(14, Some(0), 0)));
     let ahead = report("ahead", Ok(state(0, Some(6), 0)));
@@ -271,7 +337,10 @@ fn changes_remark_differs_for_quiet_and_busy_and_varies() {
         let quiet: HashSet<String> = (0..32).filter_map(|s| v.changes_remark(0, s)).collect();
         let busy: HashSet<String> = (0..32).filter_map(|s| v.changes_remark(3, s)).collect();
         assert!(quiet.len() > 1 && busy.len() > 1, "{v:?} never varied");
-        assert!(quiet.is_disjoint(&busy), "{v:?} reused wording across cases");
+        assert!(
+            quiet.is_disjoint(&busy),
+            "{v:?} reused wording across cases"
+        );
     }
 }
 

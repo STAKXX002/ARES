@@ -9,16 +9,28 @@ fn r(owner: &str, name: &str) -> Option<RepoRef> {
 
 #[test]
 fn https_urls_with_and_without_git_suffix() {
-    assert_eq!(parse_remote("https://github.com/STAKXX002/ARES.git"), r("STAKXX002", "ARES"));
-    assert_eq!(parse_remote("https://github.com/STAKXX002/ARES"), r("STAKXX002", "ARES"));
+    assert_eq!(
+        parse_remote("https://github.com/STAKXX002/ARES.git"),
+        r("STAKXX002", "ARES")
+    );
+    assert_eq!(
+        parse_remote("https://github.com/STAKXX002/ARES"),
+        r("STAKXX002", "ARES")
+    );
     assert_eq!(parse_remote("https://github.com/o/n/"), r("o", "n"));
     assert_eq!(parse_remote("http://github.com/o/n.git"), r("o", "n"));
 }
 
 #[test]
 fn names_may_contain_dots_underscores_and_hyphens() {
-    assert_eq!(parse_remote("https://github.com/STAKXX002/A.R.E.S..git"), r("STAKXX002", "A.R.E.S."));
-    assert_eq!(parse_remote("git@github.com:my-org/my_repo.v2.git"), r("my-org", "my_repo.v2"));
+    assert_eq!(
+        parse_remote("https://github.com/STAKXX002/A.R.E.S..git"),
+        r("STAKXX002", "A.R.E.S.")
+    );
+    assert_eq!(
+        parse_remote("git@github.com:my-org/my_repo.v2.git"),
+        r("my-org", "my_repo.v2")
+    );
 }
 
 #[test]
@@ -59,7 +71,13 @@ fn credentials_are_never_kept() {
     ];
     for u in urls {
         let got = parse_remote(u).expect(u);
-        assert_eq!(got, RepoRef { owner: "o".into(), name: "n".into() });
+        assert_eq!(
+            got,
+            RepoRef {
+                owner: "o".into(),
+                name: "n".into()
+            }
+        );
         assert!(!format!("{got:?}").contains("SECRET"));
         assert!(!got.full_name().contains("SECRET"));
     }
@@ -169,7 +187,10 @@ fn control_characters_and_overlong_input_are_rejected() {
 
 #[test]
 fn full_name_joins_owner_and_name() {
-    assert_eq!(parse_remote("git@github.com:o/n.git").unwrap().full_name(), "o/n");
+    assert_eq!(
+        parse_remote("git@github.com:o/n.git").unwrap().full_name(),
+        "o/n"
+    );
 }
 
 #[test]

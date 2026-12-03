@@ -36,7 +36,11 @@ fn clean_repo_with_upstream() {
 
 #[test]
 fn ahead_and_behind_counts() {
-    let input = z(&["# branch.head main", "# branch.upstream origin/main", "# branch.ab +3 -12"]);
+    let input = z(&[
+        "# branch.head main",
+        "# branch.upstream origin/main",
+        "# branch.ab +3 -12",
+    ]);
     let s = parse(&input).unwrap();
     assert_eq!(s.branch.ahead_behind, Some((3, 12)));
 }

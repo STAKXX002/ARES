@@ -63,7 +63,10 @@ pub enum StoreError {
     Io(io::Error),
     Sqlite(rusqlite::Error),
     /// The database was written by a newer version of ARES.
-    NewerSchema { found: i64, supported: i64 },
+    NewerSchema {
+        found: i64,
+        supported: i64,
+    },
 }
 
 impl fmt::Display for StoreError {
@@ -112,7 +115,10 @@ impl Store {
     pub fn open(path: &Path) -> Result<Store, StoreError> {
         if let Some(dir) = path.parent() {
             if !dir.as_os_str().is_empty() {
-                fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+                fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(dir)?;
             }
         }
         let conn = Connection::open(path)?;
@@ -152,7 +158,11 @@ impl Store {
 
     /// Record a scan and its per-repository snapshots in one transaction,
     /// keeping only the newest `MAX_SCANS` scans.
-    pub fn record_scan(&mut self, at: u64, reports: &[RepoReport]) -> Result<ScanRecord, StoreError> {
+    pub fn record_scan(
+        &mut self,
+        at: u64,
+        reports: &[RepoReport],
+    ) -> Result<ScanRecord, StoreError> {
         self.record_scan_keeping(at, reports, MAX_SCANS)
     }
 
@@ -182,9 +192,21 @@ impl Store {
                 match &r.state {
                     Err(e) => {
                         insert.execute(params![
-                            id, path, r.name, e, None::<String>, None::<bool>, None::<bool>,
-                            None::<String>, None::<i64>, None::<i64>, None::<i64>, None::<i64>,
-                            None::<i64>, None::<i64>, None::<i64>
+                            id,
+                            path,
+                            r.name,
+                            e,
+                            None::<String>,
+                            None::<bool>,
+                            None::<bool>,
+                            None::<String>,
+                            None::<i64>,
+                            None::<i64>,
+                            None::<i64>,
+                            None::<i64>,
+                            None::<i64>,
+                            None::<i64>,
+                            None::<i64>
                         ])?;
                     }
                     Ok(s) => {
@@ -245,9 +267,9 @@ impl Store {
 
     /// The most recent scans, newest first.
     pub fn recent_scans(&self, limit: usize) -> Result<Vec<ScanRecord>, StoreError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, started_at, repo_count FROM scans ORDER BY id DESC LIMIT ?1",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, started_at, repo_count FROM scans ORDER BY id DESC LIMIT ?1")?;
         let rows = stmt.query_map([limit as i64], |row| {
             Ok(ScanRecord {
                 id: row.get(0)?,
@@ -312,7 +334,8 @@ impl Store {
     pub fn scan_count(&self) -> Result<usize, StoreError> {
         Ok(self
             .conn
-            .query_row("SELECT COUNT(*) FROM scans", [], |r| r.get::<_, i64>(0))? as usize)
+            .query_row("SELECT COUNT(*) FROM scans", [], |r| r.get::<_, i64>(0))?
+            as usize)
     }
 }
 

@@ -27,7 +27,10 @@ fn ok(name: &str, changed: usize, ahead: Option<u32>) -> RepoReport {
 }
 
 fn broken(name: &str) -> RepoReport {
-    RepoReport::new(&Path::new("/r").join(name), Err("not a git repository".into()))
+    RepoReport::new(
+        &Path::new("/r").join(name),
+        Err("not a git repository".into()),
+    )
 }
 
 #[test]
@@ -47,7 +50,10 @@ fn latest_scan_is_none_when_empty() {
 fn record_scan_stores_the_scan_and_every_snapshot() {
     let mut s = Store::open_in_memory().unwrap();
     let rec = s
-        .record_scan(1_000, &[ok("a", 0, Some(0)), ok("b", 4, Some(2)), broken("c")])
+        .record_scan(
+            1_000,
+            &[ok("a", 0, Some(0)), ok("b", 4, Some(2)), broken("c")],
+        )
         .unwrap();
     assert_eq!(rec.repo_count, 3);
     assert_eq!(rec.started_at, 1_000);
@@ -59,7 +65,9 @@ fn record_scan_stores_the_scan_and_every_snapshot() {
 fn latest_scan_returns_the_newest() {
     let mut s = Store::open_in_memory().unwrap();
     s.record_scan(1, &[ok("a", 0, None)]).unwrap();
-    let second = s.record_scan(2, &[ok("a", 1, None), ok("b", 0, None)]).unwrap();
+    let second = s
+        .record_scan(2, &[ok("a", 1, None), ok("b", 0, None)])
+        .unwrap();
     let latest = s.latest_scan().unwrap().unwrap();
     assert_eq!(latest, second);
     assert_eq!(latest.repo_count, 2);
@@ -87,7 +95,10 @@ fn snapshot_fields_round_trip() {
     assert_eq!(row.1, "proj");
     assert_eq!(row.2, None);
     assert_eq!(row.3.as_deref(), Some("origin/main"));
-    assert_eq!((row.4, row.5, row.6, row.7, row.8, row.9), (3, 1, 1, 2, 3, 6));
+    assert_eq!(
+        (row.4, row.5, row.6, row.7, row.8, row.9),
+        (3, 1, 1, 2, 3, 6)
+    );
 }
 
 #[test]
@@ -142,10 +153,16 @@ fn duplicate_paths_in_one_scan_do_not_fail() {
 #[test]
 fn unicode_names_round_trip() {
     let mut s = Store::open_in_memory().unwrap();
-    let rec = s.record_scan(1, &[ok("caf\u{e9}-\u{4e2d}\u{6587}", 0, None)]).unwrap();
+    let rec = s
+        .record_scan(1, &[ok("caf\u{e9}-\u{4e2d}\u{6587}", 0, None)])
+        .unwrap();
     let name: String = s
         .conn
-        .query_row("SELECT name FROM repo_snapshots WHERE scan_id = ?1", [rec.id], |r| r.get(0))
+        .query_row(
+            "SELECT name FROM repo_snapshots WHERE scan_id = ?1",
+            [rec.id],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(name, "caf\u{e9}-\u{4e2d}\u{6587}");
 }
@@ -154,7 +171,8 @@ fn unicode_names_round_trip() {
 fn retention_keeps_only_the_newest_scans_and_their_snapshots() {
     let mut s = Store::open_in_memory().unwrap();
     for i in 1..=5u64 {
-        s.record_scan_keeping(i, &[ok("a", 0, None), ok("b", 0, None)], 3).unwrap();
+        s.record_scan_keeping(i, &[ok("a", 0, None), ok("b", 0, None)], 3)
+            .unwrap();
     }
     assert_eq!(s.scan_count().unwrap(), 3);
     let latest = s.latest_scan().unwrap().unwrap();
@@ -163,7 +181,10 @@ fn retention_keeps_only_the_newest_scans_and_their_snapshots() {
         .conn
         .query_row("SELECT COUNT(*) FROM repo_snapshots", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(total_rows, 6, "snapshots of pruned scans must be deleted too");
+    assert_eq!(
+        total_rows, 6,
+        "snapshots of pruned scans must be deleted too"
+    );
     let oldest: i64 = s
         .conn
         .query_row("SELECT MIN(started_at) FROM scans", [], |r| r.get(0))
@@ -199,7 +220,8 @@ fn a_newer_schema_is_refused_and_left_untouched() {
     let db = t.path().join("future.db");
     {
         let c = Connection::open(&db).unwrap();
-        c.execute_batch("CREATE TABLE marker(x); PRAGMA user_version = 99;").unwrap();
+        c.execute_batch("CREATE TABLE marker(x); PRAGMA user_version = 99;")
+            .unwrap();
     }
     match Store::open(&db) {
         Err(StoreError::NewerSchema { found, supported }) => {
@@ -210,10 +232,16 @@ fn a_newer_schema_is_refused_and_left_untouched() {
         Ok(_) => panic!("a newer database must be refused"),
     }
     let c = Connection::open(&db).unwrap();
-    let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    let v: i64 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(v, 99);
     let n: i64 = c
-        .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'scans'", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'scans'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(n, 0, "no ares tables may be created in a newer database");
 }
@@ -224,7 +252,11 @@ fn database_and_directory_are_private() {
     let db = t.path().join("nested/data/ares.db");
     Store::open(&db).unwrap();
     let file_mode = fs::metadata(&db).unwrap().permissions().mode() & 0o777;
-    let dir_mode = fs::metadata(db.parent().unwrap()).unwrap().permissions().mode() & 0o777;
+    let dir_mode = fs::metadata(db.parent().unwrap())
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
     assert_eq!(file_mode, 0o600);
     assert_eq!(dir_mode, 0o700);
 }
@@ -263,7 +295,11 @@ fn recent_scans_are_newest_first_and_limited() {
     assert_eq!((two[0].id, two[1].id), (4, 3));
     assert_eq!(two[0].started_at, 40);
     assert_eq!(s.recent_scans(10).unwrap().len(), 4);
-    assert!(Store::open_in_memory().unwrap().recent_scans(5).unwrap().is_empty());
+    assert!(Store::open_in_memory()
+        .unwrap()
+        .recent_scans(5)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -283,14 +319,19 @@ fn scan_reports_rebuild_exactly_what_was_recorded() {
     ];
     let rec = s.record_scan(1, &input).unwrap();
     let back = s.scan_reports(rec.id).unwrap();
-    assert_eq!(back, input, "read-back must equal what was written (paths sort the same)");
+    assert_eq!(
+        back, input,
+        "read-back must equal what was written (paths sort the same)"
+    );
 }
 
 #[test]
 fn scan_reports_are_scoped_to_one_scan() {
     let mut s = Store::open_in_memory().unwrap();
     let first = s.record_scan(1, &[ok("a", 1, None)]).unwrap();
-    let second = s.record_scan(2, &[ok("a", 9, None), ok("b", 0, None)]).unwrap();
+    let second = s
+        .record_scan(2, &[ok("a", 9, None), ok("b", 0, None)])
+        .unwrap();
     assert_eq!(s.scan_reports(first.id).unwrap().len(), 1);
     assert_eq!(s.scan_reports(second.id).unwrap().len(), 2);
     assert!(s.scan_reports(999).unwrap().is_empty());

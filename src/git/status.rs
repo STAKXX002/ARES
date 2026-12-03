@@ -217,7 +217,8 @@ fn parse_xy(xy: &str) -> Result<(FileState, FileState), String> {
     match (chars.next(), chars.next(), chars.next()) {
         (Some(x), Some(y), None) => {
             let x = FileState::from_char(x).ok_or_else(|| format!("bad index status {:?}", x))?;
-            let y = FileState::from_char(y).ok_or_else(|| format!("bad worktree status {:?}", y))?;
+            let y =
+                FileState::from_char(y).ok_or_else(|| format!("bad worktree status {:?}", y))?;
             Ok((x, y))
         }
         _ => Err(format!("malformed XY status {:?}", xy)),

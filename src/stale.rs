@@ -83,7 +83,10 @@ pub fn classify(
         }
     }
 
-    out.inactive
-        .sort_by(|a, b| b.age_days.cmp(&a.age_days).then_with(|| a.path.cmp(&b.path)));
+    out.inactive.sort_by(|a, b| {
+        b.age_days
+            .cmp(&a.age_days)
+            .then_with(|| a.path.cmp(&b.path))
+    });
     out
 }

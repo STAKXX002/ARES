@@ -1,5 +1,5 @@
-use crate::ai::ask::*;
 use crate::ai::answer::Verdict;
+use crate::ai::ask::*;
 use crate::ai::ollama::{BackendError, Ollama, Settings};
 use crate::facts::{build, Facts};
 use crate::repo::{RepoReport, RepoState};
@@ -37,19 +37,34 @@ fn rep(name: &str, changed: usize, ahead: u32) -> RepoReport {
 ///  F4 ARES unpushed (10 commits), F5 StakOS quiet (108 days),
 ///  F6 STM32_NEST quiet (200 days)
 fn facts() -> Facts {
-    let reports = vec![rep("StakOS", 3, 0), rep("ARES", 0, 10), rep("STM32_NEST", 0, 0)];
+    let reports = vec![
+        rep("StakOS", 3, 0),
+        rep("ARES", 0, 10),
+        rep("STM32_NEST", 0, 0),
+    ];
     let stale = StaleReport {
         days: 90,
         total: 3,
         inactive: vec![
-            StaleItem { name: "StakOS".into(), path: Path::new("/r/StakOS").into(), age_days: 108, dirty_files: 3, unpushed: 0 },
-            StaleItem { name: "STM32_NEST".into(), path: Path::new("/r/STM32_NEST").into(), age_days: 200, dirty_files: 0, unpushed: 0 },
+            StaleItem {
+                name: "StakOS".into(),
+                path: Path::new("/r/StakOS").into(),
+                age_days: 108,
+                dirty_files: 3,
+                unpushed: 0,
+            },
+            StaleItem {
+                name: "STM32_NEST".into(),
+                path: Path::new("/r/STM32_NEST").into(),
+                age_days: 200,
+                dirty_files: 0,
+                unpushed: 0,
+            },
         ],
         ..StaleReport::default()
     };
     build(&reports, &stale, None)
 }
-
 
 fn ollama(port: u16) -> Ollama {
     Ollama::new(Settings {
@@ -79,9 +94,18 @@ const GOOD: &str = r#"{"statements":[
 #[test]
 fn the_sample_facts_are_what_the_tests_assume() {
     let f = facts();
-    assert_eq!(f.find("F3").unwrap().predicate, "has 3 files uncommitted (0 staged, 3 unstaged, 0 untracked).");
-    assert_eq!(f.find("F4").unwrap().predicate, "has 10 commits not yet pushed to its upstream.");
-    assert_eq!(f.find("F5").unwrap().predicate, "has had no commit for 108 days.");
+    assert_eq!(
+        f.find("F3").unwrap().predicate,
+        "has 3 files uncommitted (0 staged, 3 unstaged, 0 untracked)."
+    );
+    assert_eq!(
+        f.find("F4").unwrap().predicate,
+        "has 10 commits not yet pushed to its upstream."
+    );
+    assert_eq!(
+        f.find("F5").unwrap().predicate,
+        "has had no commit for 108 days."
+    );
 }
 
 #[test]
@@ -99,7 +123,14 @@ fn a_good_reply_is_answered_with_every_statement_verified() {
 #[test]
 fn the_prompt_reaches_the_model_exactly_once() {
     let srv = FakeHttp::serve(vec![generate(GOOD)]);
-    ask("THE PROMPT TEXT", &facts(), false, false, &ollama(srv.addr.port())).unwrap();
+    ask(
+        "THE PROMPT TEXT",
+        &facts(),
+        false,
+        false,
+        &ollama(srv.addr.port()),
+    )
+    .unwrap();
     let reqs = srv.requests();
     assert_eq!(reqs.len(), 1);
     assert!(reqs[0].contains("THE PROMPT TEXT"));
@@ -149,10 +180,15 @@ fn garbage_replies_fall_back_with_a_reason() {
         (r#"{"answer":"hello"}"#, "no list of statements"),
         ("", "no JSON object"),
         (r#"{"statements":[]}"#, "no statements"),
-        (r#"{"statements":[{"text":"","cites":[]},{"cites":["F1"]}]}"#, "no statements"),
+        (
+            r#"{"statements":[{"text":"","cites":[]},{"cites":["F1"]}]}"#,
+            "no statements",
+        ),
     ] {
         match run(reply, false) {
-            Outcome::Unusable { reason, .. } => assert!(reason.contains(want), "{reply:?}: {reason}"),
+            Outcome::Unusable { reason, .. } => {
+                assert!(reason.contains(want), "{reply:?}: {reason}")
+            }
             other => panic!("{reply:?}: {other:?}"),
         }
     }
@@ -186,7 +222,10 @@ fn an_uncited_remark_next_to_a_verified_statement_is_kept_and_marked() {
 
 #[test]
 fn a_truncated_or_unreadable_server_reply_is_unusable_not_an_error() {
-    let cut = Behavior::Raw(http_response(200, r#"{"response":"{\"statem","done":true,"done_reason":"length"}"#));
+    let cut = Behavior::Raw(http_response(
+        200,
+        r#"{"response":"{\"statem","done":true,"done_reason":"length"}"#,
+    ));
     let srv = FakeHttp::serve(vec![cut]);
     match ask("P", &facts(), false, false, &ollama(srv.addr.port())).unwrap() {
         Outcome::Unusable { reason, .. } => assert!(reason.contains("cut off")),
@@ -203,12 +242,19 @@ fn a_truncated_or_unreadable_server_reply_is_unusable_not_an_error() {
 #[test]
 fn backend_problems_are_errors() {
     // Nothing listening: bind a port, then free it.
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     assert_eq!(
         ask("P", &facts(), false, false, &ollama(port)).unwrap_err(),
         BackendError::NotRunning(port)
     );
-    let srv = FakeHttp::serve(vec![Behavior::Raw(http_response(404, r#"{"error":"model 'x' not found"}"#))]);
+    let srv = FakeHttp::serve(vec![Behavior::Raw(http_response(
+        404,
+        r#"{"error":"model 'x' not found"}"#,
+    ))]);
     assert!(matches!(
         ask("P", &facts(), false, false, &ollama(srv.addr.port())).unwrap_err(),
         BackendError::ModelMissing(_)
@@ -226,8 +272,14 @@ fn aliased_replies_are_checked_with_aliases_and_shown_with_real_names() {
         Outcome::Answered { shown, rejected } => {
             assert_eq!(shown.len(), 2);
             let text = render_answer(&shown, &rejected, &facts, true, "m");
-            assert!(text.contains("- StakOS has 3 files uncommitted. [F3]\n"), "{text}");
-            assert!(text.contains("- ARES has 10 commits not yet pushed. [F4]\n"), "{text}");
+            assert!(
+                text.contains("- StakOS has 3 files uncommitted. [F3]\n"),
+                "{text}"
+            );
+            assert!(
+                text.contains("- ARES has 10 commits not yet pushed. [F4]\n"),
+                "{text}"
+            );
             assert!(!text.contains("R1"));
         }
         other => panic!("{other:?}"),
@@ -241,7 +293,9 @@ fn rendering_an_answer_shows_citations_marks_inferred_and_lists_rejections() {
       {"text":"Worth a look soon.","cites":[]},
       {"text":"ARES has 77 commits not yet pushed.","cites":["F4"]}]}"#;
     let f = facts();
-    let Outcome::Answered { shown, rejected } = judge(reply, &f, false, false) else { panic!() };
+    let Outcome::Answered { shown, rejected } = judge(reply, &f, false, false) else {
+        panic!()
+    };
     let text = render_answer(&shown, &rejected, &f, false, "qwen2.5:1.5b");
     assert_eq!(
         text,
@@ -269,9 +323,20 @@ fn many_rejections_are_summarised() {
 fn the_fallback_lists_every_fact_with_its_id_and_real_names() {
     let text = render_facts(&facts());
     assert!(text.starts_with("Measured facts:\n"));
-    assert!(text.contains("  F1   3 repositories were scanned.\n"), "{text}");
-    assert!(text.contains("  F3   StakOS has 3 files uncommitted (0 staged, 3 unstaged, 0 untracked).\n"), "{text}");
-    assert!(text.contains("  F6   STM32_NEST has had no commit for 200 days.\n"), "{text}");
+    assert!(
+        text.contains("  F1   3 repositories were scanned.\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "  F3   StakOS has 3 files uncommitted (0 staged, 3 unstaged, 0 untracked).\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("  F6   STM32_NEST has had no commit for 200 days.\n"),
+        "{text}"
+    );
     assert!(!text.contains("more"));
 }
 
@@ -299,13 +364,24 @@ fn rejected_statements_are_hidden_unless_asked_for() {
       {"text":"StakOS has 3 files uncommitted.","cites":["F3"]},
       {"text":"ARES has 99 commits not yet pushed.","cites":["F4"]}]}"#;
     let f = facts();
-    let Outcome::Answered { rejected, .. } = judge(reply, &f, false, false) else { panic!() };
-    assert_eq!(rejected, vec!["mentioned the number 99, which is not in the cited facts".to_string()]);
+    let Outcome::Answered { rejected, .. } = judge(reply, &f, false, false) else {
+        panic!()
+    };
+    assert_eq!(
+        rejected,
+        vec!["mentioned the number 99, which is not in the cited facts".to_string()]
+    );
 
-    let Outcome::Answered { rejected, .. } = judge(reply, &f, false, true) else { panic!() };
+    let Outcome::Answered { rejected, .. } = judge(reply, &f, false, true) else {
+        panic!()
+    };
     assert_eq!(rejected.len(), 1);
     assert!(rejected[0].starts_with("mentioned the number 99, which is not in the cited facts"));
-    assert!(rejected[0].contains("ARES has 99 commits not yet pushed."), "{}", rejected[0]);
+    assert!(
+        rejected[0].contains("ARES has 99 commits not yet pushed."),
+        "{}",
+        rejected[0]
+    );
     assert!(rejected[0].contains("citing [F4]"));
 }
 
@@ -313,7 +389,9 @@ fn rejected_statements_are_hidden_unless_asked_for() {
 fn shown_rejections_are_dealiased_for_display_and_also_in_the_fallback() {
     let reply = r#"{"statements":[{"text":"R1 has 99 files uncommitted.","cites":["F3"]}]}"#;
     let f = facts();
-    let Outcome::Unusable { rejected, .. } = judge(reply, &f, true, true) else { panic!() };
+    let Outcome::Unusable { rejected, .. } = judge(reply, &f, true, true) else {
+        panic!()
+    };
     let text = render_rejections(&rejected, &f, true);
     assert!(text.starts_with("1 statement was rejected by the checks:\n"));
     assert!(text.contains("StakOS has 99 files uncommitted."), "{text}");
@@ -331,9 +409,15 @@ fn ndjson_pieces(text: &str, size: usize, done_reason: &str) -> Vec<u8> {
     let chars: Vec<char> = text.chars().collect();
     let mut lines: Vec<String> = chars
         .chunks(size)
-        .map(|c| serde_json::json!({"response": c.iter().collect::<String>(), "done": false}).to_string() + "\n")
+        .map(|c| {
+            serde_json::json!({"response": c.iter().collect::<String>(), "done": false}).to_string()
+                + "\n"
+        })
         .collect();
-    lines.push(serde_json::json!({"response": "", "done": true, "done_reason": done_reason}).to_string() + "\n");
+    lines.push(
+        serde_json::json!({"response": "", "done": true, "done_reason": done_reason}).to_string()
+            + "\n",
+    );
     let mut out = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
     for l in lines {
         out.extend_from_slice(format!("{:x}\r\n{l}\r\n", l.len()).as_bytes());
@@ -356,7 +440,13 @@ fn streamed(reply: &str, size: usize, done_reason: &str, alias: bool) -> (Asked,
 #[test]
 fn verified_statements_are_delivered_live_and_counted() {
     let (asked, live) = streamed(GOOD, 7, "stop", false);
-    assert_eq!(live, vec!["StakOS has 3 files uncommitted.", "ARES has 10 commits not yet pushed."]);
+    assert_eq!(
+        live,
+        vec![
+            "StakOS has 3 files uncommitted.",
+            "ARES has 10 commits not yet pushed."
+        ]
+    );
     assert_eq!(asked.streamed, 2);
     assert!(!asked.cut_off);
     assert!(matches!(asked.outcome, Outcome::Answered { ref shown, .. } if shown.len() == 2));
@@ -366,7 +456,11 @@ fn verified_statements_are_delivered_live_and_counted() {
 fn the_piece_size_never_changes_the_outcome() {
     let whole = streamed(GOOD, 10_000, "stop", false).0.outcome;
     for size in [1, 2, 3, 5, 13, 64] {
-        assert_eq!(streamed(GOOD, size, "stop", false).0.outcome, whole, "size {size}");
+        assert_eq!(
+            streamed(GOOD, size, "stop", false).0.outcome,
+            whole,
+            "size {size}"
+        );
     }
 }
 
@@ -400,22 +494,38 @@ fn a_cut_off_reply_keeps_the_statements_that_were_finished() {
 
 #[test]
 fn a_cut_off_reply_with_nothing_finished_is_unusable() {
-    let (asked, live) = streamed(r#"{"statements":[{"text":"StakOS has 3 fi"#, 4, "length", false);
+    let (asked, live) = streamed(
+        r#"{"statements":[{"text":"StakOS has 3 fi"#,
+        4,
+        "length",
+        false,
+    );
     assert!(live.is_empty());
     assert!(asked.cut_off);
-    assert!(matches!(asked.outcome, Outcome::Unusable { ref reason, .. } if reason.contains("cut off")));
+    assert!(
+        matches!(asked.outcome, Outcome::Unusable { ref reason, .. } if reason.contains("cut off"))
+    );
 }
 
 #[test]
 fn a_stream_that_dies_after_a_good_statement_keeps_it() {
-    let text = r#"{"statements":[{"text":"StakOS has 3 files uncommitted.","cites":["F3"]},{"text":"ARES"#;
+    let text =
+        r#"{"statements":[{"text":"StakOS has 3 files uncommitted.","cites":["F3"]},{"text":"ARES"#;
     let line = |t: &str| serde_json::json!({"response": t, "done": false}).to_string() + "\n";
     let mut raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
     let l = line(text);
     raw.extend_from_slice(format!("{:x}\r\n{l}\r\n", l.len()).as_bytes()); // then the connection just closes
     let srv = FakeHttp::serve(vec![Behavior::Raw(raw)]);
     let mut live = Vec::new();
-    let asked = ask_with("P", &facts(), false, false, &ollama(srv.addr.port()), &mut |c| live.push(c.statement.text.clone())).unwrap();
+    let asked = ask_with(
+        "P",
+        &facts(),
+        false,
+        false,
+        &ollama(srv.addr.port()),
+        &mut |c| live.push(c.statement.text.clone()),
+    )
+    .unwrap();
     assert_eq!(live, vec!["StakOS has 3 files uncommitted."]);
     assert!(matches!(asked.outcome, Outcome::Answered { .. }));
     assert!(asked.cut_off, "the answer is incomplete");
@@ -425,7 +535,15 @@ fn a_stream_that_dies_after_a_good_statement_keeps_it() {
 fn a_stream_that_dies_before_anything_is_checked_is_unusable() {
     let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
     let srv = FakeHttp::serve(vec![Behavior::Raw(raw)]);
-    let asked = ask_with("P", &facts(), false, false, &ollama(srv.addr.port()), &mut |_| panic!("nothing to show")).unwrap();
+    let asked = ask_with(
+        "P",
+        &facts(),
+        false,
+        false,
+        &ollama(srv.addr.port()),
+        &mut |_| panic!("nothing to show"),
+    )
+    .unwrap();
     assert!(matches!(asked.outcome, Outcome::Unusable { .. }));
     assert_eq!(asked.streamed, 0);
 }
@@ -470,23 +588,42 @@ fn the_first_statement_is_delivered_while_the_model_is_still_writing() {
         let (mut conn, _) = listener.accept().unwrap();
         let mut buf = [0u8; 65536];
         let _ = conn.read(&mut buf);
-        conn.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+        conn.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+            .unwrap();
         let send = |conn: &mut std::net::TcpStream, t: &str, done: bool| {
-            let l = serde_json::json!({"response": t, "done": done, "done_reason": "stop"}).to_string() + "\n";
-            conn.write_all(format!("{:x}\r\n{l}\r\n", l.len()).as_bytes()).unwrap();
+            let l = serde_json::json!({"response": t, "done": done, "done_reason": "stop"})
+                .to_string()
+                + "\n";
+            conn.write_all(format!("{:x}\r\n{l}\r\n", l.len()).as_bytes())
+                .unwrap();
             conn.flush().unwrap();
         };
-        send(&mut conn, r#"{"statements":[{"text":"StakOS has 3 files uncommitted.","cites":["F3"]}"#, false);
+        send(
+            &mut conn,
+            r#"{"statements":[{"text":"StakOS has 3 files uncommitted.","cites":["F3"]}"#,
+            false,
+        );
         std::thread::sleep(Duration::from_millis(500));
-        send(&mut conn, r#",{"text":"ARES has 10 commits not yet pushed.","cites":["F4"]}]}"#, false);
+        send(
+            &mut conn,
+            r#",{"text":"ARES has 10 commits not yet pushed.","cites":["F4"]}]}"#,
+            false,
+        );
         send(&mut conn, "", true);
         conn.write_all(b"0\r\n\r\n").unwrap();
     });
     let t0 = std::time::Instant::now();
     let mut times = Vec::new();
-    let asked = ask_with("P", &facts(), false, false, &ollama(port), &mut |_| times.push(t0.elapsed())).unwrap();
+    let asked = ask_with("P", &facts(), false, false, &ollama(port), &mut |_| {
+        times.push(t0.elapsed())
+    })
+    .unwrap();
     assert_eq!(times.len(), 2);
-    assert!(times[0] < Duration::from_millis(350), "first statement was held back: {:?}", times[0]);
+    assert!(
+        times[0] < Duration::from_millis(350),
+        "first statement was held back: {:?}",
+        times[0]
+    );
     assert!(times[1] >= Duration::from_millis(450));
     assert_eq!(asked.streamed, 2);
 }
@@ -499,14 +636,23 @@ fn the_tail_skips_what_was_shown_live_and_keeps_the_rest() {
       {"text":"ARES has 10 commits not yet pushed.","cites":["F4"]},
       {"text":"ARES has 99 commits not yet pushed.","cites":["F4"]}]}"#;
     let f = facts();
-    let Outcome::Answered { shown, rejected } = judge(reply, &f, false, false) else { panic!() };
+    let Outcome::Answered { shown, rejected } = judge(reply, &f, false, false) else {
+        panic!()
+    };
     let all = render_tail(&shown, 0, &rejected, &f, false, "m");
     let after_two = render_tail(&shown, 2, &rejected, &f, false, "m");
     assert!(all.starts_with("- StakOS has 3 files uncommitted. [F3]\n- Worth a look soon. (inferred, no fact cited)\n- ARES has 10 commits"));
-    assert!(after_two.starts_with("- Worth a look soon. (inferred, no fact cited)\n\n1 statement was rejected"), "{after_two}");
+    assert!(
+        after_two.starts_with(
+            "- Worth a look soon. (inferred, no fact cited)\n\n1 statement was rejected"
+        ),
+        "{after_two}"
+    );
     assert!(!after_two.contains("StakOS"));
     assert!(!after_two.contains("ARES has 10"));
-    assert!(after_two.ends_with(&format!("Answered by m through Ollama on this machine; {NOTE}.\n")));
+    assert!(after_two.ends_with(&format!(
+        "Answered by m through Ollama on this machine; {NOTE}.\n"
+    )));
     // Skipping everything verified leaves only the inferred remark and the notes.
     let skip_all = render_tail(&shown, 5, &rejected, &f, false, "m");
     assert!(skip_all.starts_with("- Worth a look soon."));

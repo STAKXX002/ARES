@@ -107,26 +107,34 @@ impl Voice {
     pub fn changes_remark(self, found: usize, seed: u64) -> Option<String> {
         match (self, found == 0) {
             (Voice::Plain, _) => None,
-            (Voice::Cheerful, true) => Some(match pick(seed, 2) {
-                0 => "Nothing moved since last time. Enjoy the calm!",
-                _ => "All quiet. Sometimes that is the best news.",
-            }
-            .to_string()),
-            (Voice::Cheerful, false) => Some(match pick(seed, 2) {
-                0 => "Things are moving, and that is a good sign!",
-                _ => "Progress leaves footprints. Keep it up!",
-            }
-            .to_string()),
-            (Voice::Deadpan, true) => Some(match pick(seed, 2) {
-                0 => "Nothing happened. Riveting.",
-                _ => "No change. I will try to contain my excitement.",
-            }
-            .to_string()),
-            (Voice::Deadpan, false) => Some(match pick(seed, 2) {
-                0 => "Things changed. Noted.",
-                _ => "Evidence of activity. Encouraging, if unconfirmed.",
-            }
-            .to_string()),
+            (Voice::Cheerful, true) => Some(
+                match pick(seed, 2) {
+                    0 => "Nothing moved since last time. Enjoy the calm!",
+                    _ => "All quiet. Sometimes that is the best news.",
+                }
+                .to_string(),
+            ),
+            (Voice::Cheerful, false) => Some(
+                match pick(seed, 2) {
+                    0 => "Things are moving, and that is a good sign!",
+                    _ => "Progress leaves footprints. Keep it up!",
+                }
+                .to_string(),
+            ),
+            (Voice::Deadpan, true) => Some(
+                match pick(seed, 2) {
+                    0 => "Nothing happened. Riveting.",
+                    _ => "No change. I will try to contain my excitement.",
+                }
+                .to_string(),
+            ),
+            (Voice::Deadpan, false) => Some(
+                match pick(seed, 2) {
+                    0 => "Things changed. Noted.",
+                    _ => "Evidence of activity. Encouraging, if unconfirmed.",
+                }
+                .to_string(),
+            ),
         }
     }
 
@@ -135,26 +143,34 @@ impl Voice {
     pub fn stale_remark(self, inactive: usize, seed: u64) -> Option<String> {
         match (self, inactive == 0) {
             (Voice::Plain, _) => None,
-            (Voice::Cheerful, true) => Some(match pick(seed, 2) {
-                0 => "Everything has seen some love lately. Lovely!",
-                _ => "No dusty corners here. Nicely kept!",
-            }
-            .to_string()),
-            (Voice::Cheerful, false) => Some(match pick(seed, 2) {
-                0 => "A little attention could wake those projects up!",
-                _ => "Quiet is fine if it is finished, but I am happy to cheer you back in.",
-            }
-            .to_string()),
-            (Voice::Deadpan, true) => Some(match pick(seed, 2) {
-                0 => "Nothing is gathering dust. Suspicious.",
-                _ => "Every project shows signs of life. For now.",
-            }
-            .to_string()),
-            (Voice::Deadpan, false) => Some(match pick(seed, 2) {
-                0 => "Dust accumulates. It is what it does.",
-                _ => "These have not been touched in a while. They have not complained.",
-            }
-            .to_string()),
+            (Voice::Cheerful, true) => Some(
+                match pick(seed, 2) {
+                    0 => "Everything has seen some love lately. Lovely!",
+                    _ => "No dusty corners here. Nicely kept!",
+                }
+                .to_string(),
+            ),
+            (Voice::Cheerful, false) => Some(
+                match pick(seed, 2) {
+                    0 => "A little attention could wake those projects up!",
+                    _ => "Quiet is fine if it is finished, but I am happy to cheer you back in.",
+                }
+                .to_string(),
+            ),
+            (Voice::Deadpan, true) => Some(
+                match pick(seed, 2) {
+                    0 => "Nothing is gathering dust. Suspicious.",
+                    _ => "Every project shows signs of life. For now.",
+                }
+                .to_string(),
+            ),
+            (Voice::Deadpan, false) => Some(
+                match pick(seed, 2) {
+                    0 => "Dust accumulates. It is what it does.",
+                    _ => "These have not been touched in a while. They have not complained.",
+                }
+                .to_string(),
+            ),
         }
     }
 
@@ -172,12 +188,16 @@ impl Voice {
         match self {
             Voice::Plain => None,
             Voice::Cheerful if many_changes => Some(match pick(seed, 2) {
-                0 => format!("That is {n} changed files. A commit or two would make this feel lighter!"),
-                _ => format!("{n} changed files and counting. Maybe split them into a few small commits?"),
+                0 => format!(
+                    "That is {n} changed files. A commit or two would make this feel lighter!"
+                ),
+                _ => format!(
+                    "{n} changed files and counting. Maybe split them into a few small commits?"
+                ),
             }),
-            Voice::Cheerful if many_unpushed => {
-                Some(format!("{ahead} commits ready to be pushed whenever you are."))
-            }
+            Voice::Cheerful if many_unpushed => Some(format!(
+                "{ahead} commits ready to be pushed whenever you are."
+            )),
             Voice::Deadpan if many_changes => Some(match pick(seed, 2) {
                 0 => format!("{n} changed files. Bold."),
                 _ => format!("{n} uncommitted files. Impressive, in its way."),
@@ -251,7 +271,9 @@ fn cheerful_footer(s: &Summary, seed: u64) -> Option<String> {
         }
         .to_string())
     } else if s.unpushed > 0 {
-        Some("Nothing uncommitted. Just some commits waiting to be pushed, an easy win!".to_string())
+        Some(
+            "Nothing uncommitted. Just some commits waiting to be pushed, an easy win!".to_string(),
+        )
     } else {
         None
     }
@@ -278,11 +300,13 @@ fn deadpan_headline(s: &Summary, seed: u64) -> String {
 
 fn deadpan_footer(s: &Summary, seed: u64) -> Option<String> {
     if s.dirty > 0 {
-        Some(match pick(seed, 2) {
-            0 => "Consider committing. Or don't. I will keep counting.",
-            _ => "The changes will still be here tomorrow. They always are.",
-        }
-        .to_string())
+        Some(
+            match pick(seed, 2) {
+                0 => "Consider committing. Or don't. I will keep counting.",
+                _ => "The changes will still be here tomorrow. They always are.",
+            }
+            .to_string(),
+        )
     } else if s.unpushed > 0 {
         Some("Everything is committed. Pushing is a separate decision.".to_string())
     } else {

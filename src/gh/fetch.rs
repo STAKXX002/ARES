@@ -70,7 +70,10 @@ pub fn fetch_activity(
     };
 
     // Compare GitHub's default branch with the copy from your last fetch.
-    let sync = match (info.default_branch.as_deref().filter(|b| branch_ok(b)), origin_refs) {
+    let sync = match (
+        info.default_branch.as_deref().filter(|b| branch_ok(b)),
+        origin_refs,
+    ) {
         (Some(branch), Some(refs)) => Some(match refs.get(branch) {
             None => SyncState::NoLocalCopy,
             Some(base) => compare(program, repo, base, branch, timeout),

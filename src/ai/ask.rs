@@ -13,7 +13,8 @@ use super::stream::StatementStream;
 use crate::facts::Facts;
 
 /// Shown after every answer.
-pub const NOTE: &str = "statements are checked against measured facts, this is a summary not advice";
+pub const NOTE: &str =
+    "statements are checked against measured facts, this is a summary not advice";
 
 /// How many rejection reasons and fallback facts are listed before cutting off.
 const MAX_REASONS: usize = 5;
@@ -85,8 +86,12 @@ pub fn ask_with(
             if checked.len() >= answer::MAX_STATEMENTS {
                 return;
             }
-            let Some(statement) = one_statement(&object) else { continue };
-            let Some(c) = answer::check(&[statement], facts, alias).pop() else { continue };
+            let Some(statement) = one_statement(&object) else {
+                continue;
+            };
+            let Some(c) = answer::check(&[statement], facts, alias).pop() else {
+                continue;
+            };
             if c.verdict == Verdict::Verified {
                 streamed += 1;
                 on_verified(&c);
@@ -239,14 +244,22 @@ pub fn render_tail(
         out.push('\n');
         out.push_str(&render_rejections(rejected, facts, alias));
     }
-    out.push_str(&format!("\nAnswered by {model} through Ollama on this machine; {NOTE}.\n"));
+    out.push_str(&format!(
+        "\nAnswered by {model} through Ollama on this machine; {NOTE}.\n"
+    ));
     out
 }
 
 /// The whole answer a person reads, when nothing was shown live. Real names
 /// are restored when `alias` was on. A convenience for tests.
 #[cfg(test)]
-pub fn render_answer(shown: &[Checked], rejected: &[String], facts: &Facts, alias: bool, model: &str) -> String {
+pub fn render_answer(
+    shown: &[Checked],
+    rejected: &[String],
+    facts: &Facts,
+    alias: bool,
+    model: &str,
+) -> String {
     render_tail(shown, 0, rejected, facts, alias, model)
 }
 
@@ -255,7 +268,11 @@ pub fn render_rejections(rejected: &[String], facts: &Facts, alias: bool) -> Str
     let n = rejected.len();
     let mut out = format!(
         "{n} {} rejected by the checks:\n",
-        if n == 1 { "statement was" } else { "statements were" }
+        if n == 1 {
+            "statement was"
+        } else {
+            "statements were"
+        }
     );
     for reason in rejected.iter().take(MAX_REASONS) {
         out.push_str(&format!("  - {}\n", show(reason, facts, alias)));
@@ -279,7 +296,9 @@ pub fn render_facts(facts: &Facts) -> String {
     }
     let more = facts.facts.len().saturating_sub(MAX_FALLBACK_FACTS) + facts.omitted;
     if more > 0 {
-        out.push_str(&format!("  ... and {more} more; `ares status` shows the full picture\n"));
+        out.push_str(&format!(
+            "  ... and {more} more; `ares status` shows the full picture\n"
+        ));
     }
     out
 }
