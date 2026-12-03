@@ -115,7 +115,7 @@ fn the_context_window_always_fits_the_prompt_and_the_reply() {
 #[test]
 fn the_largest_possible_payload_fits_in_the_window() {
     use crate::ai::payload::MAX_PAYLOAD_BYTES;
-    let tokens = (MAX_PAYLOAD_BYTES + 3) / 4;
+    let tokens = MAX_PAYLOAD_BYTES.div_ceil(4);
     assert!(
         context_for(tokens) >= tokens + NUM_PREDICT,
         "the biggest payload must not be cut off by the model's window"

@@ -59,7 +59,7 @@ impl Payload {
 
     /// A rough token count (about four bytes per token). An estimate only.
     pub fn estimated_tokens(&self) -> usize {
-        (self.text.len() + 3) / 4
+        self.text.len().div_ceil(4)
     }
 }
 

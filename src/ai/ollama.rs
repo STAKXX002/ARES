@@ -88,7 +88,7 @@ pub fn valid_model_name(s: &str) -> bool {
 /// the reply, in multiples of 1024, never below 4096 or above 16384.
 pub fn context_for(prompt_tokens: usize) -> usize {
     let need = prompt_tokens + NUM_PREDICT + 512;
-    (((need + 1023) / 1024) * 1024).clamp(4096, 16384)
+    (need.div_ceil(1024) * 1024).clamp(4096, 16384)
 }
 
 /// The JSON shape the model must reply in.
@@ -113,7 +113,7 @@ fn schema() -> Value {
 }
 
 fn request_body(s: &Settings, prompt: &str, format: Value) -> String {
-    let tokens = (prompt.len() + 3) / 4;
+    let tokens = prompt.len().div_ceil(4);
     let mut body = json!({
         "model": s.model,
         "prompt": prompt,
