@@ -9,6 +9,7 @@ mod discovery;
 mod facts;
 mod fuzz_parsers;
 mod github;
+mod history;
 mod index;
 mod notifications;
 mod proc;

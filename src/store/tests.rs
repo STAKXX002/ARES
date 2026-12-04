@@ -511,3 +511,27 @@ fn negative_user_version_and_corrupt_bytes_are_rejected() {
     fs::write(&garbage, b"not a sqlite file at all\x00\xff").unwrap();
     assert!(Store::open(&garbage).is_err());
 }
+
+#[test]
+fn scans_since_and_snapshots_since_filter_window_and_preserve_empty_scans() {
+    let mut s = Store::open_in_memory().unwrap();
+    s.record_scan(100, &[ok("old", 1, None)]).unwrap();
+    s.record_scan(500, &[]).unwrap();
+    s.record_scan(900, &[ok("a", 2, Some(1)), broken("b")])
+        .unwrap();
+
+    let scans = s.scans_since(500).unwrap();
+    assert_eq!(scans.len(), 2);
+    assert_eq!(scans[0].started_at, 900);
+    assert_eq!(scans[1].started_at, 500);
+
+    let full = s.snapshots_since(500).unwrap();
+    assert_eq!(full.len(), 2);
+    assert_eq!(full[0].scan.started_at, 900);
+    assert_eq!(full[0].reports.len(), 2);
+    assert_eq!(full[1].scan.started_at, 500);
+    assert!(full[1].reports.is_empty());
+
+    assert!(s.scans_since(1000).unwrap().is_empty());
+    assert!(s.snapshots_since(1000).unwrap().is_empty());
+}
