@@ -360,3 +360,79 @@ fn open_existing_does_not_create_anything() {
     Store::open(&db).unwrap();
     assert!(Store::open_existing(&db).unwrap().is_some());
 }
+
+#[test]
+fn v1_database_upgrades_to_v2_preserving_existing_scans() {
+    let t = TempDir::new();
+    let db = t.path().join("v1.db");
+    {
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch(MIGRATIONS[0]).unwrap();
+        c.execute_batch("PRAGMA user_version = 1;").unwrap();
+        c.execute(
+            "INSERT INTO scans (started_at, repo_count) VALUES (77, 1)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO repo_snapshots (scan_id, path, name) VALUES (1, '/r/kept', 'kept')",
+            [],
+        )
+        .unwrap();
+    }
+
+    let s = Store::open(&db).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 2);
+    assert_eq!(s.latest_scan().unwrap().unwrap().started_at, 77);
+    assert_eq!(s.scan_reports(1).unwrap().len(), 1);
+}
+
+#[test]
+fn fts5_triggers_stay_in_sync_across_insert_update_and_cascade_delete() {
+    let s = Store::open_in_memory().unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO file_scans (started_at, root_count, file_count) VALUES (1, 1, 1)",
+            [],
+        )
+        .unwrap();
+    s.conn
+        .execute(
+            "INSERT INTO indexed_files (root, rel_path, size, mtime_ns, ext, hash, sensitive, last_scan)
+             VALUES ('/r', 'README.md', 20, 100, 'md', NULL, 0, 1)",
+            [],
+        )
+        .unwrap();
+    let fid = s.conn.last_insert_rowid();
+    s.conn
+        .execute(
+            "INSERT INTO file_excerpts (file_id, content) VALUES (?1, 'initial alpha token')",
+            [fid],
+        )
+        .unwrap();
+
+    let count_match = |term: &str| -> i64 {
+        s.conn
+            .query_row(
+                "SELECT COUNT(*) FROM file_excerpts_fts WHERE file_excerpts_fts MATCH ?1",
+                [term],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(count_match("alpha"), 1);
+
+    s.conn
+        .execute(
+            "UPDATE file_excerpts SET content = 'updated beta token' WHERE file_id = ?1",
+            [fid],
+        )
+        .unwrap();
+    assert_eq!(count_match("alpha"), 0);
+    assert_eq!(count_match("beta"), 1);
+
+    s.conn
+        .execute("DELETE FROM indexed_files WHERE id = ?1", [fid])
+        .unwrap();
+    assert_eq!(count_match("beta"), 0);
+}
