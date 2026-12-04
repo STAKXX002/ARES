@@ -13,9 +13,9 @@ use rusqlite::{params, Connection};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -216,24 +216,49 @@ impl Store {
     pub fn open(path: &Path) -> Result<Store, StoreError> {
         if let Some(dir) = path.parent() {
             if !dir.as_os_str().is_empty() {
-                fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(dir)?;
+                match fs::symlink_metadata(dir) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        return Err(StoreError::Io(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "database directory is a symlink",
+                        )));
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        fs::DirBuilder::new()
+                            .recursive(true)
+                            .mode(0o700)
+                            .create(dir)?;
+                    }
+                    Err(e) => return Err(StoreError::Io(e)),
+                }
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
             }
         }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .mode(0o600)
+            .open(path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        drop(file);
         let conn = Connection::open(path)?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
         Store::init(conn)
     }
 
     /// Open the database only if it already exists. Used by read-only
     /// commands so that merely looking never creates files.
     pub fn open_existing(path: &Path) -> Result<Option<Store>, StoreError> {
-        if path.exists() {
-            Store::open(path).map(Some)
-        } else {
-            Ok(None)
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => Err(StoreError::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "database path is a symlink",
+            ))),
+            Ok(_) => Store::open(path).map(Some),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(StoreError::Io(e)),
         }
     }
 
@@ -244,6 +269,7 @@ impl Store {
 
     fn init(mut conn: Connection) -> Result<Store, StoreError> {
         conn.busy_timeout(Duration::from_secs(5))?;
+        conn.pragma_update(None, "trusted_schema", "OFF")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         migrate(&mut conn)?;
         Ok(Store { conn })
@@ -771,6 +797,12 @@ fn fts5_query(query: &str) -> Option<String> {
 /// transaction so a failure leaves the previous version intact.
 fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
     let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if current < 0 {
+        return Err(StoreError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("corrupt database schema version {current}"),
+        )));
+    }
     if current > SCHEMA_VERSION {
         return Err(StoreError::NewerSchema {
             found: current,

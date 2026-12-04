@@ -436,3 +436,78 @@ fn fts5_triggers_stay_in_sync_across_insert_update_and_cascade_delete() {
         .unwrap();
     assert_eq!(count_match("beta"), 0);
 }
+
+#[test]
+fn open_and_open_existing_refuse_symlink_database_and_symlink_dir() {
+    let t = TempDir::new();
+    let victim = t.path().join("victim");
+    fs::write(&victim, "keep-content").unwrap();
+    fs::set_permissions(&victim, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let dir = t.path().join("ares");
+    fs::create_dir_all(&dir).unwrap();
+    let link = dir.join("ares.db");
+    std::os::unix::fs::symlink(&victim, &link).unwrap();
+
+    assert!(
+        Store::open(&link).is_err(),
+        "Store::open must refuse symlink db"
+    );
+    assert!(
+        Store::open_existing(&link).is_err(),
+        "Store::open_existing must refuse symlink db"
+    );
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "keep-content");
+    assert_eq!(
+        fs::metadata(&victim).unwrap().permissions().mode() & 0o777,
+        0o644,
+        "target permissions must not be changed via symlink"
+    );
+
+    let real_dir = t.path().join("real-dir");
+    fs::create_dir_all(&real_dir).unwrap();
+    let dir_link = t.path().join("link-dir");
+    std::os::unix::fs::symlink(&real_dir, &dir_link).unwrap();
+    assert!(
+        Store::open(&dir_link.join("ares.db")).is_err(),
+        "Store::open must refuse symlink parent directory"
+    );
+}
+
+#[test]
+fn open_tightens_preexisting_permissive_directory_to_0700() {
+    let t = TempDir::new();
+    let dir = t.path().join("ares");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let db = dir.join("ares.db");
+    Store::open(&db).unwrap();
+
+    assert_eq!(
+        fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(&db).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn negative_user_version_and_corrupt_bytes_are_rejected() {
+    let t = TempDir::new();
+    let bad_ver = t.path().join("neg.db");
+    {
+        let c = Connection::open(&bad_ver).unwrap();
+        c.execute_batch("PRAGMA user_version = -1;").unwrap();
+    }
+    assert!(
+        Store::open(&bad_ver).is_err(),
+        "negative user_version must fail instead of wrapping to usize::MAX"
+    );
+
+    let garbage = t.path().join("garbage.db");
+    fs::write(&garbage, b"not a sqlite file at all\x00\xff").unwrap();
+    assert!(Store::open(&garbage).is_err());
+}
