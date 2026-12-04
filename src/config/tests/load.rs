@@ -352,3 +352,35 @@ fn ui_animate_defaults_on_and_needs_a_real_boolean() {
         Config::default().ui.voice
     );
 }
+
+#[test]
+fn index_settings_have_safe_defaults_and_validate_ranges() {
+    let d = Config::default();
+    assert_eq!(d.index.max_hash_bytes, 64 * 1024 * 1024);
+    assert_eq!(d.index.max_files, 100_000);
+    assert_eq!(d.index.timeout_secs, 60);
+    assert!(d.index.exclude_dirs.contains(&".pytest_cache".to_string()));
+
+    let c = load(
+        r#"
+[index]
+exclude_dirs = ["datasets", "checkpoints"]
+max_hash_bytes = 1048576
+max_files = 5000
+timeout_secs = 120
+"#,
+    )
+    .unwrap();
+    assert_eq!(c.index.exclude_dirs, vec!["datasets", "checkpoints"]);
+    assert_eq!(c.index.max_hash_bytes, 1_048_576);
+    assert_eq!(c.index.max_files, 5000);
+    assert_eq!(c.index.timeout_secs, 120);
+
+    assert!(load("[index]\nexclude_dirs = [\"a/b\"]\n").is_err());
+    assert!(load("[index]\nexclude_dirs = [\"\"]\n").is_err());
+    assert!(load("[index]\nmax_hash_bytes = -1\n").is_err());
+    assert!(load("[index]\nmax_files = 0\n").is_err());
+    assert!(load("[index]\ntimeout_secs = 0\n").is_err());
+    assert!(load("[index]\ntimeout_secs = 3601\n").is_err());
+    assert!(load("[index]\nunknown_key = 1\n").is_err());
+}
