@@ -524,3 +524,35 @@ fn the_clone_fact_ranks_right_after_the_summaries_and_names_no_account() {
     assert_eq!(f.facts[2].predicate, CLONE_SENTENCE);
     assert!(!f.facts[2].predicate.chars().any(|c| c.is_ascii_digit()));
 }
+
+#[test]
+fn unread_notifications_fact_records_only_nonzero_counts() {
+    use crate::facts::build_all;
+
+    let reports = vec![rep("app", st())];
+    assert!(!texts(&build_all(&reports, &no_stale(), None, None, None))
+        .iter()
+        .any(|t| t.contains("unread on GitHub")));
+    assert!(
+        !texts(&build_all(&reports, &no_stale(), None, None, Some(0)))
+            .iter()
+            .any(|t| t.contains("unread on GitHub"))
+    );
+
+    let f_one = build_all(&reports, &no_stale(), None, None, Some(1));
+    let n_one = f_one
+        .facts
+        .iter()
+        .find(|f| f.kind == Kind::UnreadNotifications)
+        .unwrap();
+    assert_eq!(n_one.subject, None);
+    assert_eq!(n_one.predicate, "1 notification is unread on GitHub.");
+
+    let f_many = build_all(&reports, &no_stale(), None, None, Some(4));
+    let n_many = f_many
+        .facts
+        .iter()
+        .find(|f| f.kind == Kind::UnreadNotifications)
+        .unwrap();
+    assert_eq!(n_many.predicate, "4 notifications are unread on GitHub.");
+}

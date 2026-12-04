@@ -9,6 +9,7 @@ mod discovery;
 mod facts;
 mod github;
 mod index;
+mod notifications;
 mod proc;
 mod recent;
 mod redact;
