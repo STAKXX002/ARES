@@ -7,6 +7,7 @@ mod changes;
 mod cli;
 mod discovery;
 mod facts;
+mod fuzz_parsers;
 mod github;
 mod index;
 mod notifications;
