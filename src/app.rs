@@ -8,8 +8,8 @@ use crate::ai::ollama::{Ollama, Settings as OllamaSettings};
 use crate::ai::payload;
 use crate::changes;
 use crate::cli::{
-    self, AskArgs, Command, DuplicatesArgs, Global, NotificationsArgs, ReposArgs, SearchArgs,
-    ServiceAction, ServiceArgs,
+    self, AskArgs, ChangesArgs, Command, DuplicatesArgs, Global, HistoryArgs, NotificationsArgs,
+    ReposArgs, SearchArgs, ServiceAction, ServiceArgs,
 };
 use crate::config::{self, Config};
 use crate::discovery;
@@ -17,6 +17,7 @@ use crate::facts;
 use crate::gh;
 use crate::gh::activity::Activity;
 use crate::github::RepoRef;
+use crate::history;
 use crate::index::{self, IndexOptions};
 use crate::render::{self, RenderOptions};
 use crate::repo::{self, Remote};
@@ -87,7 +88,8 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::Status(r) => cmd_status(&inv.global, &r, env, out, err),
         Command::Scan(r) => cmd_scan(&inv.global, &r, env, out, err),
         Command::Watch(r) => cmd_watch(&inv.global, &r, env, out, err),
-        Command::Changes => cmd_changes(&inv.global, env, out, err),
+        Command::Changes(c) => cmd_changes(&inv.global, &c, env, out, err),
+        Command::History(h) => cmd_history(&inv.global, &h, env, out, err),
         Command::Github(r) => cmd_github(&inv.global, &r, env, out, err),
         Command::Notifications(n) => cmd_notifications(&inv.global, &n, env, out, err),
         Command::Stale(r) => cmd_stale(&inv.global, &r, env, out, err),
@@ -419,19 +421,24 @@ fn plural_repos(n: usize) -> String {
     )
 }
 
-fn cmd_changes(global: &Global, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+fn open_existing_history_store(
+    global: &Global,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<Option<(Voice, Store)>, i32> {
     let (cfg, _, _) = match load_config(global, env) {
         Ok(v) => v,
         Err(e) => {
             let _ = writeln!(err, "ares: {e}");
-            return 1;
+            return Err(1);
         }
     };
     let voice = match resolve_voice(global, &cfg) {
         Ok(v) => v,
         Err(e) => {
             let _ = writeln!(err, "ares: {e}");
-            return 2;
+            return Err(2);
         }
     };
     let db = match config::data_path_from(
@@ -441,44 +448,90 @@ fn cmd_changes(global: &Global, env: &Env, out: &mut dyn Write, err: &mut dyn Wr
         Some(p) => p,
         None => {
             let _ = writeln!(err, "ares: cannot find the scan history: HOME is not set.");
-            return 1;
+            return Err(1);
         }
     };
 
     // Read-only: looking at history must never create a database.
-    let store = match Store::open_existing(&db) {
-        Ok(Some(s)) => s,
+    match Store::open_existing(&db) {
+        Ok(Some(s)) => Ok(Some((voice, s))),
         Ok(None) => {
             let _ = writeln!(out, "No scan history yet. Run `ares scan` first.");
-            return 0;
+            Ok(None)
         }
         Err(e) => {
             let _ = writeln!(err, "ares: could not read the scan history: {e}");
-            return 1;
+            Err(1)
+        }
+    }
+}
+
+fn cmd_changes(
+    global: &Global,
+    args: &ChangesArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let (voice, store) = match open_existing_history_store(global, env, out, err) {
+        Ok(Some(v)) => v,
+        Ok(None) => return 0,
+        Err(code) => return code,
+    };
+
+    let pair = match args.since_days {
+        None => store.recent_scans(2).map(|scans| {
+            if scans.len() < 2 {
+                None
+            } else {
+                Some((scans[1].clone(), scans[0].clone()))
+            }
+        }),
+        Some(days) => {
+            let cutoff = env.now_secs.saturating_sub(days.saturating_mul(86_400));
+            store.scans_since(cutoff).map(|scans| {
+                if scans.len() < 2 {
+                    None
+                } else {
+                    Some((scans[scans.len() - 1].clone(), scans[0].clone()))
+                }
+            })
         }
     };
 
-    let loaded = store.recent_scans(2).and_then(|scans| {
-        if scans.len() < 2 {
-            return Ok(None);
+    let loaded = pair.and_then(|opt| match opt {
+        None => Ok(None),
+        Some((older, newer)) => {
+            let previous = store.scan_reports(older.id)?;
+            let current = store.scan_reports(newer.id)?;
+            Ok(Some((older, newer, previous, current)))
         }
-        let current = store.scan_reports(scans[0].id)?;
-        let previous = store.scan_reports(scans[1].id)?;
-        Ok(Some((scans, previous, current)))
     });
+
     match loaded {
         Err(e) => {
             let _ = writeln!(err, "ares: could not read the scan history: {e}");
             1
         }
         Ok(None) => {
-            let _ = writeln!(
-                out,
-                "Only one scan is recorded so far. Run `ares scan` again later to compare."
-            );
+            match args.since_days {
+                None => {
+                    let _ = writeln!(
+                        out,
+                        "Only one scan is recorded so far. Run `ares scan` again later to compare."
+                    );
+                }
+                Some(days) => {
+                    let _ = writeln!(
+                        out,
+                        "Fewer than two scans recorded in the last {days} {}. Run `ares scan` again later to compare.",
+                        if days == 1 { "day" } else { "days" }
+                    );
+                }
+            }
             0
         }
-        Ok(Some((scans, previous, current))) => {
+        Ok(Some((older, newer, previous, current))) => {
             let found = changes::diff(&previous, &current);
             let opts = RenderOptions {
                 voice,
@@ -488,11 +541,58 @@ fn cmd_changes(global: &Global, env: &Env, out: &mut dyn Write, err: &mut dyn Wr
             let _ = write!(
                 out,
                 "{}",
-                render::changes(&scans[1], &scans[0], &found, env.now_secs, &opts)
+                render::changes(&older, &newer, &found, env.now_secs, &opts)
             );
             0
         }
     }
+}
+
+fn cmd_history(
+    global: &Global,
+    args: &HistoryArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let (voice, store) = match open_existing_history_store(global, env, out, err) {
+        Ok(Some(v)) => v,
+        Ok(None) => return 0,
+        Err(code) => return code,
+    };
+
+    let cutoff = env
+        .now_secs
+        .saturating_sub(args.days.saturating_mul(86_400));
+    let scans = match store.snapshots_since(cutoff) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = writeln!(err, "ares: could not read the scan history: {e}");
+            return 1;
+        }
+    };
+    if scans.len() < 2 {
+        let _ = writeln!(
+            out,
+            "Fewer than two scans recorded in the last {} {}. Run `ares scan` again later to build history.",
+            args.days,
+            if args.days == 1 { "day" } else { "days" }
+        );
+        return 0;
+    }
+
+    let report = history::summarize(&scans, args.days, env.now_secs);
+    let opts = RenderOptions {
+        voice,
+        day: env.now_secs / 86_400,
+        dirty_only: false,
+    };
+    let _ = write!(
+        out,
+        "{}",
+        render::history(&report, args.name.as_deref(), env.now_secs, &opts)
+    );
+    0
 }
 
 /// Per-request time allowed for one `gh` call.
@@ -833,12 +933,21 @@ fn cmd_ask(
 
     let github = started.elapsed() - scanned;
 
-    let facts = facts::build_all(
+    let dirty_days = config::data_path_from(
+        env.xdg_data_home.as_deref(),
+        env.home.as_deref().and_then(Path::to_str),
+    )
+    .and_then(|db| Store::open_existing(&db).ok().flatten())
+    .and_then(|store| store.snapshots_since(0).ok())
+    .map(|scans| history::dirty_days_for(&reports, &scans, env.now_secs));
+
+    let facts = facts::build_full(
         &reports,
         &stale_report,
         online.as_deref(),
         Some(&origins),
         unread_notifications,
+        dirty_days.as_deref(),
     );
     let opts = payload::Options { alias: args.alias };
     let payload = payload::build(args.question.as_deref().unwrap_or(""), &facts, &opts);

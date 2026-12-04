@@ -174,6 +174,42 @@ impl Voice {
         }
     }
 
+    /// Optional closing remark for `history`, given how many repositories
+    /// have been dirty for multiple consecutive scans. Never carries facts.
+    pub fn history_remark(self, persisting_dirty: usize, seed: u64) -> Option<String> {
+        match (self, persisting_dirty == 0) {
+            (Voice::Plain, _) => None,
+            (Voice::Cheerful, true) => Some(
+                match pick(seed, 2) {
+                    0 => "No lingering dirty trees over this window. Nice work!",
+                    _ => "Everything stays tidy between scans. Keep going!",
+                }
+                .to_string(),
+            ),
+            (Voice::Cheerful, false) => Some(
+                match pick(seed, 2) {
+                    0 => "A few trees have stayed dirty across scans. Ready for a quick commit?",
+                    _ => "Some work has been sitting around for a while. Worth wrapping up!",
+                }
+                .to_string(),
+            ),
+            (Voice::Deadpan, true) => Some(
+                match pick(seed, 2) {
+                    0 => "Nothing stayed dirty across scans. Suspiciously disciplined.",
+                    _ => "Clean history. Nothing lingering here.",
+                }
+                .to_string(),
+            ),
+            (Voice::Deadpan, false) => Some(
+                match pick(seed, 2) {
+                    0 => "Those uncommitted edits have been comfortable there for a while.",
+                    _ => "Persistent dirt noted in the log.",
+                }
+                .to_string(),
+            ),
+        }
+    }
+
     /// Optional remark under a single repository. Only given for notable
     /// repos, and never for conflicts or read errors, which stay plain.
     pub fn repo_note(self, r: &RepoReport, seed: u64) -> Option<String> {

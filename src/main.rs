@@ -8,6 +8,7 @@ mod facts;
 mod gh;
 mod git;
 mod github;
+mod history;
 mod index;
 mod proc;
 mod redact;

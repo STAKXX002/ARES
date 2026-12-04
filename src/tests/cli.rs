@@ -156,10 +156,38 @@ fn scan_command_accepts_roots_but_not_dirty() {
 }
 
 #[test]
-fn changes_command_takes_no_arguments() {
-    assert_eq!(cmd("changes"), Command::Changes);
-    assert!(err("changes now").contains("'changes' takes no arguments"));
-    assert!(err("changes --dirty").contains("takes no arguments"));
+fn changes_command_accepts_since_and_rejects_bad_args() {
+    assert_eq!(cmd("changes"), Command::Changes(ChangesArgs::default()));
+    assert_eq!(
+        cmd("changes --since 7"),
+        Command::Changes(ChangesArgs {
+            since_days: Some(7)
+        })
+    );
+    assert!(err("changes now").contains("unexpected argument 'now' for 'changes'"));
+    assert!(err("changes --dirty").contains("unknown option '--dirty' for 'changes'"));
+    assert!(err("changes --since 0").contains("--since must be a whole number"));
+}
+
+#[test]
+fn history_command_parses_optional_name_and_days() {
+    assert_eq!(
+        cmd("history"),
+        Command::History(HistoryArgs {
+            name: None,
+            days: 30,
+        })
+    );
+    assert_eq!(
+        cmd("history proj --days 14"),
+        Command::History(HistoryArgs {
+            name: Some("proj".into()),
+            days: 14,
+        })
+    );
+    assert!(err("history a b").contains("at most one repository name"));
+    assert!(err("history --days 0").contains("--days must be a whole number"));
+    assert!(err("history --bogus").contains("unknown option '--bogus'"));
 }
 
 #[test]

@@ -4,7 +4,8 @@
 //! on the line. The first remaining word is the command.
 
 use crate::ai::ollama::valid_model_name;
-use crate::config::{MAX_WATCH_INTERVAL_MINUTES, MIN_WATCH_INTERVAL_MINUTES};
+use crate::config::{MAX_STALE_DAYS, MAX_WATCH_INTERVAL_MINUTES, MIN_WATCH_INTERVAL_MINUTES};
+use crate::history::DEFAULT_HISTORY_DAYS;
 use crate::repo::MAX_RECENT_COMMITS;
 use crate::voice::Voice;
 use std::error::Error;
@@ -20,7 +21,8 @@ pub enum Command {
     Status(ReposArgs),
     Scan(ReposArgs),
     Watch(ReposArgs),
-    Changes,
+    Changes(ChangesArgs),
+    History(HistoryArgs),
     Github(ReposArgs),
     Notifications(NotificationsArgs),
     Stale(ReposArgs),
@@ -45,6 +47,19 @@ pub enum ServiceAction {
 pub struct ServiceArgs {
     pub action: ServiceAction,
     pub yes: bool,
+}
+
+/// Arguments of `ares changes`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChangesArgs {
+    pub since_days: Option<u64>,
+}
+
+/// Arguments of `ares history`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryArgs {
+    pub name: Option<String>,
+    pub days: u64,
 }
 
 /// Arguments of `ares files search`.
@@ -134,6 +149,7 @@ pub const COMMANDS: &[&str] = &[
     "scan",
     "watch",
     "changes",
+    "history",
     "github",
     "notifications",
     "stale",
@@ -209,12 +225,8 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
                 }
                 Command::Config
             }
-            "changes" => {
-                if rest.len() > 1 {
-                    return Err(cli_err("'changes' takes no arguments"));
-                }
-                Command::Changes
-            }
+            "changes" => Command::Changes(parse_changes(&rest[1..])?),
+            "history" => Command::History(parse_history(&rest[1..])?),
             "repos" => Command::Repos(parse_scan_args(
                 &rest[1..],
                 "repos",
@@ -328,6 +340,62 @@ fn parse_notifications(args: &[String]) -> Result<NotificationsArgs, CliError> {
         }
     }
     Ok(out)
+}
+
+fn parse_changes(args: &[String]) -> Result<ChangesArgs, CliError> {
+    let mut out = ChangesArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if let Some(v) = take_value(a, "--since", args, &mut i)? {
+            let days = v
+                .parse::<u64>()
+                .ok()
+                .filter(|d| (1..=MAX_STALE_DAYS).contains(d))
+                .ok_or_else(|| {
+                    cli_err(format!(
+                        "--since must be a whole number from 1 to {MAX_STALE_DAYS}"
+                    ))
+                })?;
+            out.since_days = Some(days);
+        } else if a.starts_with('-') && a.len() > 1 {
+            return Err(cli_err(format!("unknown option '{a}' for 'changes'")));
+        } else {
+            return Err(cli_err(format!("unexpected argument '{a}' for 'changes'")));
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn parse_history(args: &[String]) -> Result<HistoryArgs, CliError> {
+    let mut name: Option<String> = None;
+    let mut days = DEFAULT_HISTORY_DAYS;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if let Some(v) = take_value(a, "--days", args, &mut i)? {
+            days = v
+                .parse::<u64>()
+                .ok()
+                .filter(|d| (1..=MAX_STALE_DAYS).contains(d))
+                .ok_or_else(|| {
+                    cli_err(format!(
+                        "--days must be a whole number from 1 to {MAX_STALE_DAYS}"
+                    ))
+                })?;
+        } else if a.starts_with('-') && a.len() > 1 {
+            return Err(cli_err(format!("unknown option '{a}' for 'history'")));
+        } else if name.is_some() {
+            return Err(cli_err("'history' takes at most one repository name"));
+        } else if a.is_empty() {
+            return Err(cli_err("repository name must not be empty"));
+        } else {
+            name = Some(a.to_string());
+        }
+        i += 1;
+    }
+    Ok(HistoryArgs { name, days })
 }
 
 fn parse_service(args: &[String]) -> Result<Command, CliError> {
@@ -548,7 +616,10 @@ COMMANDS:
                     Like status, and also record the scan in ares's own database
     watch [--interval MINUTES] [--root PATH]... [PATH]...
                     Loop taking periodic scan snapshots into ares's database
-    changes         Compare the last two recorded scans
+    changes [--since DAYS]
+                    Compare recorded scans (last two, or across DAYS)
+    history [NAME] [--days N]
+                    Show dirty persistence, unpushed commits, and branch history (default 30 days)
     ask [QUESTION] [--model NAME] [--dry-run] [--online] [--alias]
         [--show-rejected] [--root PATH]...
                     Ask a model on this machine (Ollama) about your projects.

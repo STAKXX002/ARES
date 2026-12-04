@@ -159,6 +159,13 @@ pub struct ScanRecord {
     pub repo_count: usize,
 }
 
+/// A recorded scan paired with its per-repository snapshots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanWithReports {
+    pub scan: ScanRecord,
+    pub reports: Vec<RepoReport>,
+}
+
 /// Existing metadata row for incremental indexing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExistingFile {
@@ -415,36 +422,70 @@ impl Store {
                     staged, unstaged, untracked, conflicted, changed_files
              FROM repo_snapshots WHERE scan_id = ?1 ORDER BY path",
         )?;
-        let rows = stmt.query_map([scan_id], |r| {
-            let path: String = r.get(0)?;
-            let name: String = r.get(1)?;
-            let error: Option<String> = r.get(2)?;
-            let count = |i: usize| -> rusqlite::Result<usize> {
-                Ok(r.get::<_, Option<i64>>(i)?.unwrap_or(0).max(0) as usize)
-            };
-            let state = match error {
-                Some(e) => Err(e),
-                None => Ok(RepoState {
-                    branch: r.get(3)?,
-                    detached: r.get::<_, Option<bool>>(4)?.unwrap_or(false),
-                    unborn: r.get::<_, Option<bool>>(5)?.unwrap_or(false),
-                    upstream: r.get(6)?,
-                    ahead: r.get::<_, Option<i64>>(7)?.map(|v| v.max(0) as u32),
-                    behind: r.get::<_, Option<i64>>(8)?.map(|v| v.max(0) as u32),
-                    staged: count(9)?,
-                    unstaged: count(10)?,
-                    untracked: count(11)?,
-                    conflicted: count(12)?,
-                    changed_files: count(13)?,
-                }),
-            };
-            Ok(RepoReport {
-                path: PathBuf::from(path),
-                name,
-                state,
+        let rows = stmt.query_map([scan_id], |r| decode_report_at(r, 0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Recorded scans with `started_at >= since_secs`, ordered newest first.
+    pub fn scans_since(&self, since_secs: u64) -> Result<Vec<ScanRecord>, StoreError> {
+        let min_ts = i64::try_from(since_secs).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT id, started_at, repo_count
+             FROM scans
+             WHERE started_at >= ?1
+             ORDER BY started_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([min_ts], |row| {
+            Ok(ScanRecord {
+                id: row.get(0)?,
+                started_at: row.get::<_, i64>(1)?.max(0) as u64,
+                repo_count: row.get::<_, i64>(2)?.max(0) as usize,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Recorded scans with `started_at >= since_secs` paired with every snapshot,
+    /// ordered newest scan first and snapshots by path.
+    pub fn snapshots_since(&self, since_secs: u64) -> Result<Vec<ScanWithReports>, StoreError> {
+        let min_ts = i64::try_from(since_secs).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT s.id, s.started_at, s.repo_count,
+                    r.path, r.name, r.error, r.branch, r.detached, r.unborn,
+                    r.upstream, r.ahead, r.behind, r.staged, r.unstaged,
+                    r.untracked, r.conflicted, r.changed_files
+             FROM scans s
+             LEFT JOIN repo_snapshots r ON r.scan_id = s.id
+             WHERE s.started_at >= ?1
+             ORDER BY s.started_at DESC, s.id DESC, r.path ASC",
+        )?;
+        let mut rows = stmt.query([min_ts])?;
+        let mut out: Vec<ScanWithReports> = Vec::new();
+        while let Some(r) = rows.next()? {
+            let scan_id: i64 = r.get(0)?;
+            let started_at = r.get::<_, i64>(1)?.max(0) as u64;
+            let repo_count = r.get::<_, i64>(2)?.max(0) as usize;
+            let report = match r.get::<_, Option<String>>(3)? {
+                Some(_) => Some(decode_report_at(r, 3)?),
+                None => None,
+            };
+            match out.last_mut() {
+                Some(entry) if entry.scan.id == scan_id => {
+                    if let Some(rep) = report {
+                        entry.reports.push(rep);
+                    }
+                }
+                _ => out.push(ScanWithReports {
+                    scan: ScanRecord {
+                        id: scan_id,
+                        started_at,
+                        repo_count,
+                    },
+                    reports: report.into_iter().collect(),
+                }),
+            }
+        }
+        Ok(out)
     }
 
     /// Number of snapshot rows stored for a scan.
@@ -764,6 +805,36 @@ impl Store {
 
         Ok(groups)
     }
+}
+
+fn decode_report_at(r: &rusqlite::Row<'_>, base: usize) -> rusqlite::Result<RepoReport> {
+    let path: String = r.get(base)?;
+    let name: String = r.get(base + 1)?;
+    let error: Option<String> = r.get(base + 2)?;
+    let count = |offset: usize| -> rusqlite::Result<usize> {
+        Ok(r.get::<_, Option<i64>>(base + offset)?.unwrap_or(0).max(0) as usize)
+    };
+    let state = match error {
+        Some(e) => Err(e),
+        None => Ok(RepoState {
+            branch: r.get(base + 3)?,
+            detached: r.get::<_, Option<bool>>(base + 4)?.unwrap_or(false),
+            unborn: r.get::<_, Option<bool>>(base + 5)?.unwrap_or(false),
+            upstream: r.get(base + 6)?,
+            ahead: r.get::<_, Option<i64>>(base + 7)?.map(|v| v.max(0) as u32),
+            behind: r.get::<_, Option<i64>>(base + 8)?.map(|v| v.max(0) as u32),
+            staged: count(9)?,
+            unstaged: count(10)?,
+            untracked: count(11)?,
+            conflicted: count(12)?,
+            changed_files: count(13)?,
+        }),
+    };
+    Ok(RepoReport {
+        path: PathBuf::from(path),
+        name,
+        state,
+    })
 }
 
 fn escape_like(s: &str) -> String {

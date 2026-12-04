@@ -32,6 +32,7 @@ pub enum Kind {
     Conflicted,
     Unreadable,
     Uncommitted,
+    DirtyFor,
     Unpushed,
     Behind,
     Detached,
@@ -53,6 +54,7 @@ impl Kind {
             Kind::Conflicted => "conflicted",
             Kind::Unreadable => "unreadable",
             Kind::Uncommitted => "uncommitted",
+            Kind::DirtyFor => "dirty_for",
             Kind::Unpushed => "unpushed",
             Kind::Behind => "behind",
             Kind::Detached => "detached",
@@ -314,12 +316,26 @@ pub fn build_with(
 
 /// Like [`build_with`], optionally including the count of unread GitHub
 /// notifications (a number only, never titles).
+#[cfg(test)]
 pub fn build_all(
     reports: &[RepoReport],
     stale: &StaleReport,
     online: Option<&[Option<Result<Activity, String>>]>,
     origins: Option<&[Origin]>,
     unread_notifications: Option<usize>,
+) -> Facts {
+    build_full(reports, stale, online, origins, unread_notifications, None)
+}
+
+/// Like [`build_all`], optionally adding stored history facts ("has been dirty
+/// for N days") per repository (numbers only).
+pub fn build_full(
+    reports: &[RepoReport],
+    stale: &StaleReport,
+    online: Option<&[Option<Result<Activity, String>>]>,
+    origins: Option<&[Origin]>,
+    unread_notifications: Option<usize>,
+    dirty_days: Option<&[Option<u64>]>,
 ) -> Facts {
     let other = |i: usize| origins.and_then(|o| o.get(i)).copied() == Some(Origin::Other);
     let names = unique_names(reports);
@@ -344,6 +360,15 @@ pub fn build_all(
 
     for (i, r) in reports.iter().enumerate() {
         local_facts(i, r, &mut raw);
+        if let Some(days) = dirty_days.and_then(|d| d.get(i)).copied().flatten() {
+            if days >= 1 {
+                raw.push((
+                    Kind::DirtyFor,
+                    Some(i),
+                    format!("has been dirty for {}.", plural(days, "day", "days")),
+                ));
+            }
+        }
         if other(i) {
             raw.push((
                 Kind::OtherAccount,

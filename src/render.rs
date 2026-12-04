@@ -8,6 +8,7 @@
 use crate::changes::{Change, Changes};
 use crate::gh::activity::{Activity, CiState, SyncState};
 use crate::gh::notifications::{Notification, NotificationList};
+use crate::history::HistoryReport;
 use crate::index::{DuplicateReport, IndexReport};
 use crate::repo::{RecentReport, Remote, RemoteReport, RepoReport, RepoState};
 use crate::stale::StaleReport;
@@ -894,6 +895,147 @@ pub fn notifications(list: &NotificationList, all: bool, now: u64) -> String {
                 ));
             }
         }
+    }
+
+    join_lines(out)
+}
+
+/// Render stored per-repository scan history over a window.
+pub fn history(
+    report: &HistoryReport,
+    filter: Option<&str>,
+    now: u64,
+    opts: &RenderOptions,
+) -> String {
+    let mut dup_names: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for r in &report.repos {
+        *dup_names.entry(r.name.as_str()).or_insert(0) += 1;
+    }
+
+    let shown: Vec<&crate::history::RepoHistory> = report
+        .repos
+        .iter()
+        .filter(|r| filter.is_none_or(|f| r.name == f))
+        .collect();
+
+    if shown.is_empty() {
+        return match filter {
+            Some(f) => format!(
+                "No recorded history for '{}' in the last {}.\n",
+                clean(f),
+                count(report.days, "day", "days")
+            ),
+            None => format!(
+                "No repository history recorded in the last {}.\n",
+                count(report.days, "day", "days")
+            ),
+        };
+    }
+
+    let persisting_dirty = shown
+        .iter()
+        .filter(|r| r.consecutive_dirty_scans >= 2)
+        .count();
+    let persisting_unpushed = shown.iter().filter(|r| r.unpushed_persisted).count();
+    let mut head = format!(
+        "History over last {} ({}, {}): {} continuously dirty (2+ scans), {} with persisting unpushed commits.",
+        count(report.days, "day", "days"),
+        count(report.scan_count as u64, "scan", "scans"),
+        count(shown.len() as u64, "repository", "repositories"),
+        persisting_dirty,
+        persisting_unpushed
+    );
+    if let (Some(old), Some(new)) = (report.oldest_scan_at, report.newest_scan_at) {
+        head.push_str(&format!(
+            " Window: {} to {}.",
+            timefmt::format_utc(old),
+            timefmt::format_utc(new)
+        ));
+    }
+
+    let labels: Vec<String> = shown
+        .iter()
+        .map(|r| {
+            let base = clean(&r.name);
+            if dup_names.get(r.name.as_str()).copied().unwrap_or(0) > 1 {
+                format!("{base} ({})", clean(&r.path.display().to_string()))
+            } else {
+                base
+            }
+        })
+        .collect();
+    let width = labels
+        .iter()
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(50);
+
+    let mut out = vec![head, String::new()];
+    for (r, label) in shown.iter().zip(labels) {
+        let mut details: Vec<String> = Vec::new();
+        if !r.still_present {
+            details.push(format!(
+                "absent from latest scan (last seen {})",
+                timefmt::ago(now, r.last_seen)
+            ));
+        } else if r.latest_error {
+            details.push("unreadable at latest scan".to_string());
+        } else if let Some(since) = r.dirty_since {
+            let days_dirty = now.saturating_sub(since) / 86_400;
+            details.push(format!(
+                "dirty for {} ({} files, since {}, {} d / {})",
+                count(r.consecutive_dirty_scans as u64, "scan", "scans"),
+                r.latest_dirty_files,
+                timefmt::ago(now, since),
+                days_dirty,
+                timefmt::format_utc(since)
+            ));
+        } else {
+            details.push(format!(
+                "clean at latest scan (seen in {})",
+                count(r.scans_seen as u64, "scan", "scans")
+            ));
+        }
+
+        if r.unpushed_persisted {
+            if let Some(since) = r.unpushed_since {
+                details.push(format!(
+                    "unpushed persisted for {} ({} commits, since {})",
+                    count(r.consecutive_unpushed_scans as u64, "scan", "scans"),
+                    r.latest_unpushed,
+                    timefmt::ago(now, since)
+                ));
+            }
+        } else if r.latest_unpushed > 0 && r.still_present {
+            details.push(format!("{} unpushed (latest scan only)", r.latest_unpushed));
+        }
+
+        if !r.branch_changes.is_empty() {
+            let hops: Vec<String> = r
+                .branch_changes
+                .iter()
+                .map(|bc| {
+                    format!(
+                        "{} -> {} ({})",
+                        clean(&bc.from),
+                        clean(&bc.to),
+                        timefmt::ago(now, bc.at)
+                    )
+                })
+                .collect();
+            details.push(format!("branches: {}", hops.join(", ")));
+        }
+
+        out.push(format!("{label:<width$}  {}", details.join("; ")));
+    }
+
+    if let Some(remark) = opts
+        .voice
+        .history_remark(persisting_dirty, seed_from("history", opts.day))
+    {
+        out.push(String::new());
+        out.push(remark);
     }
 
     join_lines(out)
