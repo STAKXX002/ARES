@@ -12,15 +12,16 @@ ARES inspects your local Git repositories and tells you what needs attention.
 
 Early development. Today ARES can discover Git repositories under folders
 you choose, report their working-tree state, record scan snapshots in its
-own SQLite database, and (only when you ask with `--online`) look up pull
-requests, issues, and CI status on GitHub through your existing `gh` login.
-It can also answer questions about your projects through a model running on
-your own machine (Ollama), checking every answer against measured facts.
-Everything else works offline. Only `ares scan` writes anything, and only
+own SQLite database, index files for local search and duplicate checks, and
+(only when you ask with `--online`) look up pull requests, issues, and CI
+status on GitHub through your existing `gh` login. It can also answer
+questions about your projects through a model running on your own machine
+(Ollama), checking every answer against measured facts. Everything else
+works offline. Only `ares scan` and `ares index` write anything, and only
 to ARES's own database.
 
-Not implemented yet: file indexing, GitHub notifications, a cloud AI backend,
-background service mode. See the roadmap.
+Not implemented yet: GitHub notifications, a cloud AI backend, background
+service mode. See the roadmap.
 
 ## Build and run
 
@@ -48,6 +49,9 @@ in the config file.
 | `ares github [--online] [--root PATH]... [PATH]...` | Show which repositories have a github.com `origin`, as `owner/name`. By default this reads local git configuration only. With `--online` it also reports open pull requests, open issues, the latest CI run on the default branch, the last push, and whether GitHub has commits you have not fetched, using your `gh` login. |
 | `ares stale [--days N] [--root PATH]... [PATH]...` | List repositories whose newest commit (on any local branch) is at least N days old, longest-quiet first, with any uncommitted files or unpushed commits that suggest unfinished work. Default 90 days. Offline and read-only. |
 | `ares ask [QUESTION] [--model NAME] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...` | Asks a model running on this machine (Ollama) about your projects. The model sees only numbered measured facts, and its answer is checked against them before anything is shown. `--dry-run` prints exactly what the model would receive and sends nothing. See "Asking questions" below. |
+| `ares index [--root PATH]... [PATH]...` | Index files under configured or given roots into ARES's SQLite database. Skips `.git`, excluded directories, symlinks, and model weights; records metadata only for secret-like files; stores up to 64 KiB of text for allowlisted docs. |
+| `ares files search QUERY [--ext EXT] [--limit N]` | Search indexed filenames and allowlisted documentation excerpts using SQLite FTS5 (plus `LIKE` for paths). Never returns sensitive files. Read-only. |
+| `ares files duplicates [--min-size N]` | Find duplicate files by size, 64-bit FNV-1a pre-filter hash, and byte-for-byte confirmation on disk. Default minimum size 1 byte. Read-only. |
 | `ares config` | Show the config file location and effective settings. |
 | `ares help`, `ares version` | Usage and version. |
 
@@ -86,6 +90,12 @@ unload_after = false          # ask Ollama to free the model's memory after each
 [ui]
 voice = "plain"
 animate = true                # type answers out as they are verified, on a terminal
+
+[index]
+exclude_dirs = [".pytest_cache", ".mypy_cache", ".tox", ".nox", ".next", ".nuxt", ".gradle", ".terraform", ".sass-cache", "bower_components"]
+max_hash_bytes = 67108864     # 64 MiB max file size for duplicate hashing (0 to 1 GiB)
+max_files = 100000            # max files visited per `ares index` run (1 to 1000000)
+timeout_secs = 60             # time budget per `ares index` run (1 to 3600)
 ```
 
 Unknown keys are errors, so typos are caught rather than ignored. The
@@ -276,8 +286,41 @@ change counts shown by `repos`. It stores no file contents. The directory
 is created with mode 0700 and the file with 0600, and the newest 1000 scans
 are kept. To remove all history, delete the file.
 
-`repos` and `status` never create or touch the database. `changes` only
-reads it, and never creates it.
+`repos` and `status` never create or touch the database. `changes`,
+`files search`, and `files duplicates` only read it, and never create it.
+
+## File indexing
+
+`ares index` walks only the configured roots (or `--root` paths), never
+following symlinks, and skips `.git`, `[scan] exclude_dirs`,
+`[index] exclude_dirs`, and model weight files (`.safetensors`, `.gguf`,
+`.ggml`, `.ckpt`, `.onnx`, `.pt`, `.pth`, `.weights`, `.tflite`, `.mlmodel`,
+and `.bin`/`.h5`/`.hdf5`/`.pb` files of at least 1 MiB).
+
+- **Incremental and bounded.** Files with unchanged size and nanosecond
+  modification time are skipped without reading. Updates commit in batches
+  of 500 so an interrupted or capped run (`[index] max_files` or
+  `timeout_secs`) resumes on the next run. Deletions are pruned when a
+  root finishes walking completely.
+- **Sensitive files are never read.** Files matching secret-like patterns
+  (`.env*`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `id_dsa*`, `*.pem`,
+  `*.key`, `*.kdbx`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.ppk`,
+  `credentials*`, `.netrc`, `_netrc`, `.npmrc`, `.pypirc`, `.pgpass`,
+  `.htpasswd`, `.git-credentials`, and entries under `.ssh` or `.gnupg`)
+  have only their metadata stored with `sensitive = 1`, are never opened
+  or hashed, and are excluded from `files search` and `files duplicates`.
+- **Content search.** Up to the first 64 KiB of non-binary text is stored
+  only for allowlisted documentation (`README*`, `*.md`, and files under
+  `docs/` or `doc/`). Bundled SQLite compiles with FTS5 enabled, so
+  `ares files search` uses `file_excerpts_fts` (`unicode61` tokenizer) for
+  content matches and `LIKE` for path matches (or when a query contains no
+  alphanumeric tokens). File contents are never sent to AI or GitHub.
+- **Duplicate detection.** Without adding any hash crate dependency,
+  `ares index` groups non-sensitive files by size and computes a 64-bit
+  FNV-1a hash (`0xcbf29ce484222325` / `0x0100000001b3`) only for files
+  under `[index] max_hash_bytes` (default 64 MiB) that share a size with
+  another file. `ares files duplicates` then compares candidate files
+  byte-for-byte on disk before reporting any duplicate group.
 
 ## GitHub access
 
@@ -338,12 +381,25 @@ enforced today.
 ```bash
 scripts/measure.sh 200        # 200 repos, default parallelism
 scripts/measure.sh 200 1      # same, one at a time
+scripts/measure-index.sh 50000
 ```
 
-Creates throwaway repositories, runs `ares repos`, and prints wall time and
-peak memory. Numbers depend on your machine, so measure locally. Most of
-the time is spent starting one `git` process per repository, which is why
-`max_parallel` helps.
+`scripts/measure.sh` creates throwaway repositories, runs `ares repos`, and
+prints wall time and peak memory. Numbers depend on your machine, so measure
+locally. Most of the time is spent starting one `git` process per repository,
+which is why `max_parallel` helps.
+
+`scripts/measure-index.sh 50000` creates a synthetic 50,000-file tree (mixing
+`.rs` files, allowlisted `README_*.md` docs, and duplicate `.txt` files) in a
+temporary directory and measures idle, indexing, search, and duplicate checks:
+
+| Operation | Wall time | Peak RSS |
+| --- | --- | --- |
+| `ares version` (idle) | 0.00 s | 3,664 KB (~3.6 MB) |
+| `ares index` (initial, 50,000 files) | 2.27 s | 15,636 KB (~15.3 MB) |
+| `ares index` (incremental, no changes) | 0.34 s | 14,008 KB (~13.7 MB) |
+| `ares files search` | 0.01 s | 7,600 KB (~7.4 MB) |
+| `ares files duplicates` | 0.08 s | 10,604 KB (~10.4 MB) |
 
 ## Development
 
@@ -372,12 +428,12 @@ CI also builds and runs `cargo test` on the minimum supported Rust version
 
 ## Roadmap
 
-- [ ] Phase 1: core
+- [x] Phase 1: core
   - [x] Repo discovery, Git status parsing, read-only runner
   - [x] Config file, CLI, report voices
   - [x] Resource measurement script
   - [x] SQLite storage (scan history)
-  - [ ] Basic file indexing
+  - [x] Basic file indexing
 - [ ] Phase 2: GitHub awareness
   - [x] Identify GitHub repositories from local remotes
   - [x] Pull requests, issues, latest CI result, last push (through your `gh` login)

@@ -7,14 +7,15 @@ or is still only a design target.
 ## Guarantees
 
 1. **Read-only by default.** Inspection never writes to user files.
-   *Enforced today.* `repos`, `status`, `changes`, and `config` write
-   nothing to user files. (If an older ARES database needs a schema upgrade,
-   opening it applies that to ARES's own database only.)
-   `scan` writes only to ARES's own database (see below). Tests confirm
-   that full runs of `repos` and `scan` leave repositories byte-for-byte
-   unchanged, including the Git index, and that `repos`, `status`, and
-   `changes` never create a database and `changes` leaves it byte-for-byte
-   unchanged.
+   *Enforced today.* `repos`, `status`, `changes`, `files search`,
+   `files duplicates`, and `config` write nothing to user files. (If an
+   older ARES database needs a schema upgrade, opening it applies that to
+   ARES's own database only.) `scan` and `index` write only to ARES's own
+   database (see below). Tests confirm that full runs of `repos`, `scan`,
+   and `index` leave user files and repositories byte-for-byte unchanged,
+   including the Git index, and that `repos`, `status`, `changes`,
+   `files search`, and `files duplicates` never create a database and
+   leave an existing database byte-for-byte unchanged.
 2. **No automatic mutation.** ARES never deletes, moves, renames,
    overwrites, commits, or pushes anything without explicit authorization.
    *Enforced today by absence:* no code path performs such an action.
@@ -27,22 +28,33 @@ or is still only a design target.
    index locks (so `git status` does not rewrite the index), disables
    `core.fsmonitor`, disables prompts, and has a timeout. ARES never runs
    `git fetch`. *Enforced today and tested.*
-5. **Secrets stay local.** *Partly enforced:* ARES reads no file contents
-   and sends nothing anywhere except the repository names in `--online`
-   requests (see below). Remote URLs often embed access tokens, so
-   they are reduced to `owner/name` the moment they are parsed, and
-   non-GitHub remotes are reported without their URL. Tests check that a
-   token in an `origin` URL never reaches any output. Error text from `gh`
-   and `git` is redacted before it can be shown.
+5. **Secrets stay local.** *Partly enforced:* ARES sends nothing anywhere
+   except repository `owner/name` (plus default branch and last-fetched
+   commit id) in `--online` GitHub requests (see below), and never sends
+   file contents or paths to AI or GitHub. `ares index` never opens or
+   reads secret-like files (`.env*`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`,
+   `id_dsa*`, `*.pem`, `*.key`, `*.kdbx`, `*.p12`, `*.pfx`, `*.jks`,
+   `*.keystore`, `*.ppk`, `credentials*`, `.netrc`, `_netrc`, `.npmrc`,
+   `.pypirc`, `.pgpass`, `.htpasswd`, `.git-credentials`, and `.ssh`/`.gnupg`
+   entries), storing metadata only and excluding them from `files search`
+   and `files duplicates` (tested with unreadable `0000`-mode files).
+   Content excerpts are stored only for allowlisted docs (`README*`, `*.md`,
+   `docs/`) up to 64 KiB, and duplicate hashing reads only size-colliding
+   non-sensitive files up to `[index] max_hash_bytes`. Remote URLs often
+   embed access tokens, so they are reduced to `owner/name` the moment they
+   are parsed, and non-GitHub remotes are reported without their URL. Tests
+   check that a token in an `origin` URL never reaches any output. Error
+   text from `gh` and `git` is redacted before it can be shown.
 6. **Minimal cloud exposure.** *Enforced today:* no cloud backend exists.
    The only model backend is Ollama, and its client refuses any address that
    is not loopback before it connects. When a cloud backend is added it must
    be off by default, opt-in per run, with aliasing and an inspectable payload.
-7. **Untrusted text is data.** Directory names and Git error text can be
-   attacker-controlled. Control characters in them are replaced before
-   printing, so a crafted name cannot inject terminal escape sequences.
-   *Enforced today and tested.* Text a model returns gets the same treatment.
-   See the AI layer below for prompt injection.
+7. **Untrusted text is data.** Directory names, indexed file names,
+   documentation excerpts, and Git error text can be attacker-controlled.
+   Control characters in them are replaced before printing, so a crafted
+   name or file cannot inject terminal escape sequences. *Enforced today
+   and tested.* Text a model returns gets the same treatment. See the AI
+   layer below for prompt injection.
 
 ## GitHub access
 
@@ -138,17 +150,21 @@ the key read from the environment and never logged.
 
 ## The database
 
-`ares scan` records snapshots in `$XDG_DATA_HOME/ares/ares.db` (or
-`~/.local/share/ares/ares.db`). It holds repository paths and Git state
-(branch, upstream, change counts) and the text of any Git error for a
-repository that could not be read. It holds no file contents. The directory
-is created 0700 and the file is set to 0600, both covered by tests. The
-schema is versioned, and a database written by a newer ARES is refused
-instead of modified. Only the newest 1000 scans are kept.
+`ares scan` and `ares index` store data in `$XDG_DATA_HOME/ares/ares.db`
+(or `~/.local/share/ares/ares.db`). For repositories, it holds paths, Git
+state (branch, upstream, change counts), and any Git error text. For file
+indexing, it holds file metadata (`root`, relative path, size, mtime,
+extension, optional 64-bit FNV-1a hash, and `sensitive` flag) and up to
+64 KiB of text excerpt for allowlisted documentation only (`README*`,
+`*.md`, `docs/`), never secret file contents. The directory is created
+0700 and the file is set to 0600, both covered by tests. The schema is
+versioned, and a database written by a newer ARES is refused instead of
+modified. Only the newest 1000 repository scans are kept.
 
 ## Other properties
 
-- Symlinks are never followed during discovery.
+- Symlinks are never followed during discovery or file indexing (and file
+  opens during indexing and duplicate checks pass `O_NOFOLLOW`).
 - The network is used only for `ares github --online` and `ares ask --online`
   (through your own `gh`), and for `ares ask`, which talks to Ollama on
   `127.0.0.1` only.
