@@ -47,7 +47,8 @@ in the config file.
 | `ares scan [--root PATH]... [PATH]...` | Same report as `status`, and also records a snapshot in ARES's database. Reports how the previous recorded scan compares in size and age. |
 | `ares watch [--interval MINUTES] [--root PATH]... [PATH]...` | Background loop that records a scan snapshot every interval (default `30`, range `5` to `1440` minutes) into ARES's database. Offline and no LLM unless `[watch] online_every` is nonzero (runs `gh` lookups every Nth cycle). |
 | `ares service print-unit \| install [--yes] \| uninstall [--yes]` | Print a hardened systemd user unit (`print-unit`), or write/remove `~/.config/systemd/user/ares.service` (`install`/`uninstall`, refusing unless `--yes` is given after showing the path and contents). Never runs `systemctl` itself. |
-| `ares changes` | Compare the last two recorded scans: new and removed repositories, repos that became dirty or clean, unpushed commits that appeared or were pushed, branch switches, and repos that became unreadable. Read-only. |
+| `ares changes [--since DAYS]` | Compare recorded scans: by default the last two scans, or with `--since DAYS` the oldest and newest scans inside that window. Reports new/removed repos, dirtiness changes, unpushed changes, branch switches, and readability changes. Read-only. |
+| `ares history [NAME] [--days N]` | Summarize stored scan history over `N` days (default `30`): how many consecutive recent scans each repository has been dirty (and since when), whether unpushed commits persisted, and branch changes across the window. Offline and read-only. |
 | `ares github [--online] [--root PATH]... [PATH]...` | Show which repositories have a github.com `origin`, as `owner/name`. By default this reads local git configuration only. With `--online` it also reports open pull requests, open issues, the latest CI run on the default branch, the last push, and whether GitHub has commits you have not fetched, using your `gh` login. |
 | `ares notifications [--all]` | List GitHub notifications through your `gh` login, grouped by repository with counts first (unread only by default, or read and unread with `--all`). Strictly `GET` and never marks notifications as read. Requires explicit invocation. |
 | `ares recent [--limit N] [--root PATH]... [PATH]...` | Show the newest `N` commits across local branches per repository (default `3`, max `50`). Commit subjects have control characters stripped and are never sent to facts or AI prompts. Offline and read-only. |
@@ -230,8 +231,9 @@ prints the complete payload and sends nothing. It is built from numbered
 ```
 
 What goes in: counts and ages that ARES read itself (uncommitted files,
-unpushed commits, days since the last commit, and with `--online`, GitHub pull
-request, issue, CI, fetch, and unread notification counts), plus the repository's directory name.
+days continuously dirty from stored scans, unpushed commits, days since the
+last commit, and with `--online`, GitHub pull request, issue, CI, fetch, and
+unread notification counts), plus the repository's directory name.
 
 What never goes in: file contents, commit messages, notification titles, branch names, git or `gh`
 error text, remote URLs, or paths. Facts are fixed sentences filled with
@@ -523,9 +525,10 @@ CI also builds and runs `cargo test` on the minimum supported Rust version
   are unknown (`?`) when a repository has 100 or more open pull requests.
 - GitHub request limits apply. A run over many repositories uses up to
   four requests per repository.
-- `changes` compares only the two most recent scans. It reports nothing
-  about repositories that stayed the same, so it cannot yet say how long a
-  project has been inactive.
+- `changes` compares two point-in-time scans (the newest two, or oldest vs
+  newest inside `--since DAYS`) rather than every intermediate transition;
+  use `ares history` to see dirty duration streaks and branch changes across
+  the window, and `ares stale` to measure commit inactivity.
 - Paths are stored lossily as UTF-8 in the database as well.
 - Only Linux has been tested.
 

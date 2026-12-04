@@ -7,15 +7,15 @@ or is still only a design target.
 ## Guarantees
 
 1. **Read-only by default.** Inspection never writes to user files.
-   *Enforced today.* `repos`, `status`, `changes`, `recent`, `files search`,
-   `files duplicates`, and `config` write nothing to user files. (If an
-   older ARES database needs a schema upgrade, opening it applies that to
-   ARES's own database only.) `scan`, `watch`, and `index` write only to
-   ARES's own database (see below). Tests confirm that full runs of `repos`,
+   *Enforced today.* `repos`, `status`, `changes`, `history`, `recent`,
+   `files search`, `files duplicates`, and `config` write nothing to user
+   files. (If an older ARES database needs a schema upgrade, opening it applies
+   that to ARES's own database only.) `scan`, `watch`, and `index` write only
+   to ARES's own database (see below). Tests confirm that full runs of `repos`,
    `scan`, `watch`, and `index` leave user files and repositories
    byte-for-byte unchanged, including the Git index, and that `repos`,
-   `status`, `changes`, `files search`, and `files duplicates` never create a
-   database and leave an existing database byte-for-byte unchanged. `service
+   `status`, `changes`, `history`, `files search`, and `files duplicates` never
+   create a database and leave an existing database byte-for-byte unchanged. `service
    install` and `service uninstall` write or remove only
    `~/.config/systemd/user/ares.service` (never enabling or starting units)
    and refuse unless `--yes` is explicitly passed.
