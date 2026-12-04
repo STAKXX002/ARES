@@ -13,6 +13,7 @@ mod proc;
 mod redact;
 mod render;
 mod repo;
+mod service;
 mod stale;
 mod store;
 mod timefmt;

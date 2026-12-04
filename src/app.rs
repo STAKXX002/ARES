@@ -9,6 +9,7 @@ use crate::ai::payload;
 use crate::changes;
 use crate::cli::{
     self, AskArgs, Command, DuplicatesArgs, Global, NotificationsArgs, ReposArgs, SearchArgs,
+    ServiceAction, ServiceArgs,
 };
 use crate::config::{self, Config};
 use crate::discovery;
@@ -19,6 +20,7 @@ use crate::github::RepoRef;
 use crate::index::{self, IndexOptions};
 use crate::render::{self, RenderOptions};
 use crate::repo::{self, Remote};
+use crate::service;
 use crate::stale;
 use crate::store::Store;
 use crate::timefmt;
@@ -94,6 +96,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::Index(r) => cmd_index(&inv.global, &r, env, out, err),
         Command::FilesSearch(s) => cmd_files_search(&inv.global, &s, env, out, err),
         Command::FilesDuplicates(d) => cmd_files_duplicates(&inv.global, &d, env, out, err),
+        Command::Service(s) => cmd_service(&inv.global, &s, env, out, err),
     }
 }
 
@@ -1167,5 +1170,89 @@ fn cmd_files_duplicates(
             let _ = writeln!(err, "ares: could not check duplicates: {e}");
             1
         }
+    }
+}
+
+fn cmd_service(
+    global: &Global,
+    args: &ServiceArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let unit_path = match service::unit_path_from(
+        env.xdg_config_home.as_deref(),
+        env.home.as_deref().and_then(Path::to_str),
+    ) {
+        Some(p) => p,
+        None if args.action != ServiceAction::PrintUnit => {
+            let _ = writeln!(
+                err,
+                "ares: cannot locate systemd user unit path: HOME is not set."
+            );
+            return 1;
+        }
+        None => PathBuf::new(),
+    };
+
+    if args.action == ServiceAction::Uninstall {
+        return match service::uninstall_unit(&unit_path, args.yes, out) {
+            Ok(true) => 0,
+            Ok(false) => 2,
+            Err(e) => {
+                let _ = writeln!(err, "ares: {e}");
+                1
+            }
+        };
+    }
+
+    let (cfg, _, _) = match load_config(global, env) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = writeln!(err, "ares: {e}");
+            return 1;
+        }
+    };
+    let data_dir = match service::data_dir_from(
+        env.xdg_data_home.as_deref(),
+        env.home.as_deref().and_then(Path::to_str),
+    ) {
+        Some(p) => p,
+        None => {
+            let _ = writeln!(
+                err,
+                "ares: cannot locate ARES data directory: HOME is not set."
+            );
+            return 1;
+        }
+    };
+    let spec = service::UnitSpec {
+        exe_path: env::current_exe().unwrap_or_else(|_| PathBuf::from("ares")),
+        config_path: global.config_path.as_ref().map(|p| abs(p, &env.cwd)),
+        data_dir,
+        online: cfg.watch.online_every > 0,
+    };
+    let unit = match service::render_unit(&spec) {
+        Ok(u) => u,
+        Err(e) => {
+            let _ = writeln!(err, "ares: {e}");
+            return 1;
+        }
+    };
+
+    match args.action {
+        ServiceAction::PrintUnit => {
+            let _ = write!(out, "{unit}");
+            0
+        }
+        ServiceAction::Install => match service::install_unit(&unit_path, &unit, args.yes, out) {
+            Ok(true) => 0,
+            Ok(false) => 2,
+            Err(e) => {
+                let _ = writeln!(err, "ares: {e}");
+                1
+            }
+        },
+        ServiceAction::Uninstall => 1,
     }
 }

@@ -29,6 +29,22 @@ pub enum Command {
     Index(ReposArgs),
     FilesSearch(SearchArgs),
     FilesDuplicates(DuplicatesArgs),
+    Service(ServiceArgs),
+}
+
+/// Subcommand of `ares service`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceAction {
+    PrintUnit,
+    Install,
+    Uninstall,
+}
+
+/// Arguments of `ares service`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceArgs {
+    pub action: ServiceAction,
+    pub yes: bool,
 }
 
 /// Arguments of `ares files search`.
@@ -125,6 +141,7 @@ pub const COMMANDS: &[&str] = &[
     "ask",
     "index",
     "files",
+    "service",
     "config",
     "help",
     "version",
@@ -235,6 +252,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
             "ask" => Command::Ask(parse_ask(&rest[1..])?),
             "index" => Command::Index(parse_scan_args(&rest[1..], "index", Allowed::NONE)?),
             "files" => parse_files(&rest[1..])?,
+            "service" => parse_service(&rest[1..])?,
             "github" => Command::Github(parse_scan_args(
                 &rest[1..],
                 "github",
@@ -310,6 +328,37 @@ fn parse_notifications(args: &[String]) -> Result<NotificationsArgs, CliError> {
         }
     }
     Ok(out)
+}
+
+fn parse_service(args: &[String]) -> Result<Command, CliError> {
+    let Some(sub) = args.first() else {
+        return Err(cli_err(
+            "'service' needs a subcommand: 'print-unit', 'install', or 'uninstall'",
+        ));
+    };
+    let action = match sub.as_str() {
+        "print-unit" => ServiceAction::PrintUnit,
+        "install" => ServiceAction::Install,
+        "uninstall" => ServiceAction::Uninstall,
+        other => {
+            return Err(cli_err(format!(
+                "unknown 'service' subcommand '{other}'. Available subcommands: print-unit, install, uninstall"
+            )))
+        }
+    };
+    let mut yes = false;
+    for a in &args[1..] {
+        if a == "--yes" && action != ServiceAction::PrintUnit {
+            yes = true;
+        } else if a.starts_with('-') && a.len() > 1 {
+            return Err(cli_err(format!("unknown option '{a}' for 'service {sub}'")));
+        } else {
+            return Err(cli_err(format!(
+                "unexpected argument '{a}' for 'service {sub}'"
+            )));
+        }
+    }
+    Ok(Command::Service(ServiceArgs { action, yes }))
 }
 
 fn parse_files(args: &[String]) -> Result<Command, CliError> {
@@ -524,6 +573,8 @@ COMMANDS:
                     Search indexed filenames and allowlisted documentation
     files duplicates [--min-size N]
                     Find byte-identical files from the local index
+    service print-unit | install [--yes] | uninstall [--yes]
+                    Print, install, or remove the systemd user service unit
     config          Show the config file location and effective settings
     help            Show this help
     version         Show the version
