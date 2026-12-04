@@ -13,6 +13,7 @@
 
 /// Longest statement object kept, as a guard against a runaway reply.
 const MAX_OBJECT_BYTES: usize = 8 * 1024;
+const MAX_KEY_BYTES: usize = 64;
 
 #[derive(Default)]
 pub struct StatementStream {
@@ -22,6 +23,7 @@ pub struct StatementStream {
     /// The key most recently seen directly inside the top-level object.
     last_key: String,
     key_buf: String,
+    key_overflow: bool,
     /// Inside the `statements` array.
     in_array: bool,
     /// Inside a statement object, whose text is collected in `current`.
@@ -34,6 +36,11 @@ impl StatementStream {
         StatementStream::default()
     }
 
+    #[cfg(test)]
+    pub(crate) fn key_buf_len(&self) -> usize {
+        self.key_buf.len()
+    }
+
     /// Feed the next piece of the reply. Returns the text of every statement
     /// object that this piece completed, in order.
     pub fn push(&mut self, piece: &str) -> Vec<String> {
@@ -42,8 +49,13 @@ impl StatementStream {
             if self.in_string {
                 if self.capturing {
                     self.current.push(ch);
-                } else if self.depth == 1 {
-                    self.key_buf.push(ch);
+                } else if self.depth == 1 && !self.key_overflow {
+                    if self.key_buf.len() + ch.len_utf8() <= MAX_KEY_BYTES {
+                        self.key_buf.push(ch);
+                    } else {
+                        self.key_overflow = true;
+                        self.key_buf.clear();
+                    }
                 }
                 if self.escaped {
                     self.escaped = false;
@@ -52,8 +64,14 @@ impl StatementStream {
                 } else if ch == '"' {
                     self.in_string = false;
                     if !self.capturing && self.depth == 1 {
-                        self.key_buf.pop(); // the closing quote
-                        self.last_key = std::mem::take(&mut self.key_buf);
+                        if self.key_overflow {
+                            self.key_buf.clear();
+                            self.last_key.clear();
+                        } else {
+                            self.key_buf.pop(); // the closing quote
+                            self.last_key = std::mem::take(&mut self.key_buf);
+                        }
+                        self.key_overflow = false;
                     }
                 }
                 self.guard();
@@ -63,6 +81,7 @@ impl StatementStream {
                 '"' => {
                     self.in_string = true;
                     self.key_buf.clear();
+                    self.key_overflow = false;
                     if self.capturing {
                         self.current.push(ch);
                     }

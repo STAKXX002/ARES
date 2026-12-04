@@ -127,3 +127,15 @@ fn unicode_survives_and_a_runaway_object_is_dropped() {
         "the oversized object is not kept"
     );
 }
+
+#[test]
+fn top_level_key_buffer_is_bounded() {
+    let mut s = StatementStream::new();
+    let payload = format!("{{\"{}", "a".repeat(100_000));
+    assert!(s.push(&payload).is_empty());
+    assert!(
+        s.key_buf_len() <= 64,
+        "key_buf grew unboundedly to {} bytes",
+        s.key_buf_len()
+    );
+}
