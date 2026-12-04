@@ -139,3 +139,20 @@ fn results_are_sorted() {
     let d = discover(&[t.path().to_path_buf()], &Options::default());
     assert_eq!(rel(t.path(), &d.repos), vec!["alpha", "mid", "zeta"]);
 }
+
+#[test]
+fn symlink_root_is_not_followed() {
+    let t = TempDir::new();
+    mk_repo(&t.path().join("real/proj"));
+    let link = t.path().join("link-root");
+    std::os::unix::fs::symlink(t.path().join("real"), &link).unwrap();
+
+    let d = discover(std::slice::from_ref(&link), &Options::default());
+    assert!(
+        d.repos.is_empty(),
+        "symlink root must not be followed: {:?}",
+        d.repos
+    );
+    assert_eq!(d.errors.len(), 1);
+    assert_eq!(d.errors[0].0, link);
+}

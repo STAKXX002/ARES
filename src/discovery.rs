@@ -68,7 +68,21 @@ fn is_repo_root(dir: &Path) -> bool {
 /// Discover repositories under each of `roots`.
 pub fn discover(roots: &[PathBuf], opts: &Options) -> Discovery {
     let mut out = Discovery::default();
-    let mut stack: Vec<(PathBuf, usize)> = roots.iter().map(|r| (r.clone(), 0)).collect();
+    let mut stack: Vec<(PathBuf, usize)> = Vec::new();
+    for root in roots {
+        match fs::symlink_metadata(root) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                out.errors
+                    .push((root.clone(), "refusing to follow symlink root".to_string()));
+            }
+            Ok(meta) if !meta.is_dir() => {
+                out.errors
+                    .push((root.clone(), "root is not a directory".to_string()));
+            }
+            Ok(_) => stack.push((root.clone(), 0)),
+            Err(e) => out.errors.push((root.clone(), e.to_string())),
+        }
+    }
 
     while let Some((dir, depth)) = stack.pop() {
         if is_repo_root(&dir) {
