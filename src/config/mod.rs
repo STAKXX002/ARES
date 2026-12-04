@@ -16,6 +16,7 @@ pub struct Config {
     pub github: GithubConfig,
     pub ai: AiConfig,
     pub index: IndexConfig,
+    pub watch: WatchConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +92,20 @@ pub const MAX_INDEX_FILES: usize = 1_000_000;
 pub const DEFAULT_INDEX_TIMEOUT_SECS: u64 = 60;
 pub const MAX_INDEX_TIMEOUT_SECS: u64 = 3600;
 
+pub const DEFAULT_WATCH_INTERVAL_MINUTES: u64 = 30;
+pub const MIN_WATCH_INTERVAL_MINUTES: u64 = 5;
+pub const MAX_WATCH_INTERVAL_MINUTES: u64 = 1440;
+pub const MAX_WATCH_ONLINE_EVERY: usize = 10_000;
+
+/// Settings for `ares watch` background scanning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchConfig {
+    /// Minutes between scan cycles (5 to 1440, default 30).
+    pub interval_minutes: u64,
+    /// Run GitHub `--online` lookups every Nth cycle (0 disables network).
+    pub online_every: usize,
+}
+
 /// Extra directories skipped by `ares index` in addition to `.git` and
 /// `[scan] exclude_dirs`.
 pub const DEFAULT_INDEX_EXCLUDES: &[&str] = &[
@@ -164,6 +179,10 @@ impl Default for Config {
                 max_hash_bytes: DEFAULT_INDEX_MAX_HASH_BYTES,
                 max_files: DEFAULT_INDEX_MAX_FILES,
                 timeout_secs: DEFAULT_INDEX_TIMEOUT_SECS,
+            },
+            watch: WatchConfig {
+                interval_minutes: DEFAULT_WATCH_INTERVAL_MINUTES,
+                online_every: 0,
             },
         }
     }

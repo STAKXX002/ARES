@@ -23,6 +23,7 @@ use crate::stale;
 use crate::store::Store;
 use crate::timefmt;
 use crate::voice::Voice;
+use crate::watch::{self, Clock};
 use std::env;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -83,6 +84,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::Repos(r) => cmd_repos(&inv.global, &r, env, out, err),
         Command::Status(r) => cmd_status(&inv.global, &r, env, out, err),
         Command::Scan(r) => cmd_scan(&inv.global, &r, env, out, err),
+        Command::Watch(r) => cmd_watch(&inv.global, &r, env, out, err),
         Command::Changes => cmd_changes(&inv.global, env, out, err),
         Command::Github(r) => cmd_github(&inv.global, &r, env, out, err),
         Command::Notifications(n) => cmd_notifications(&inv.global, &n, env, out, err),
@@ -201,6 +203,12 @@ fn cmd_config(global: &Global, env: &Env, out: &mut dyn Write, err: &mut dyn Wri
     let _ = writeln!(out, "index.max_hash_bytes: {}", cfg.index.max_hash_bytes);
     let _ = writeln!(out, "index.max_files:    {}", cfg.index.max_files);
     let _ = writeln!(out, "index.timeout_secs: {}", cfg.index.timeout_secs);
+    let _ = writeln!(
+        out,
+        "watch.interval_minutes: {}",
+        cfg.watch.interval_minutes
+    );
+    let _ = writeln!(out, "watch.online_every: {}", cfg.watch.online_every);
     0
 }
 
@@ -499,6 +507,15 @@ fn online_activity(
     env: &Env,
     include: &dyn Fn(usize) -> bool,
 ) -> Vec<Option<Result<Activity, String>>> {
+    online_activity_for(&p.cfg, reports, env, include)
+}
+
+fn online_activity_for(
+    cfg: &Config,
+    reports: &[repo::RemoteReport],
+    env: &Env,
+    include: &dyn Fn(usize) -> bool,
+) -> Vec<Option<Result<Activity, String>>> {
     let wanted =
         |i: usize, r: &repo::RemoteReport| matches!(&r.remote, Ok(Remote::GitHub(_))) && include(i);
     let on_github: Vec<(PathBuf, RepoRef)> = reports
@@ -511,8 +528,8 @@ fn online_activity(
         .collect();
     // What the local clones last saw of origin, so GitHub's tip can be
     // compared with it. Local only: nothing here touches the network.
-    let timeout = p.cfg.git_timeout();
-    let local = repo::par_map(&on_github, p.cfg.git.max_parallel, |(path, _)| {
+    let timeout = cfg.git_timeout();
+    let local = repo::par_map(&on_github, cfg.git.max_parallel, |(path, _)| {
         repo::origin_refs(path, timeout).ok()
     });
     let targets: Vec<gh::fetch::Target> = on_github
@@ -520,19 +537,101 @@ fn online_activity(
         .zip(local)
         .map(|((_, repo), origin_refs)| gh::fetch::Target { repo, origin_refs })
         .collect();
-    let mut fetched = gh::fetch::fetch_all(
-        &env.gh_program,
-        &targets,
-        GH_TIMEOUT,
-        p.cfg.git.max_parallel,
-    )
-    .into_iter();
+    let mut fetched =
+        gh::fetch::fetch_all(&env.gh_program, &targets, GH_TIMEOUT, cfg.git.max_parallel)
+            .into_iter();
     let online: Vec<_> = reports
         .iter()
         .enumerate()
         .map(|(i, r)| if wanted(i, r) { fetched.next() } else { None })
         .collect();
     online
+}
+
+fn watch_cycle(
+    cfg: &Config,
+    roots: &[PathBuf],
+    db: &Path,
+    env: &Env,
+    cycle: usize,
+    at: u64,
+    err: &mut dyn Write,
+) -> Result<String, String> {
+    let found = discovery::discover(roots, &cfg.scan_options());
+    for (path, e) in &found.errors {
+        let _ = writeln!(
+            err,
+            "ares: watch warning: {}: {}",
+            watch::sanitize_line(&path.display().to_string()),
+            watch::sanitize_line(e)
+        );
+    }
+    let reports = repo::inspect_all(&found.repos, cfg.git_timeout(), cfg.git.max_parallel);
+    let record = Store::open(db)
+        .and_then(|mut store| store.record_scan(at, &reports))
+        .map_err(|e| format!("could not record scan: {e}"))?;
+
+    let mut online_note = String::new();
+    if cfg.watch.online_every > 0 && cycle.is_multiple_of(cfg.watch.online_every) {
+        let remote_reports =
+            repo::remote_reports(&found.repos, cfg.git_timeout(), cfg.git.max_parallel);
+        let online = online_activity_for(cfg, &remote_reports, env, &|_| true);
+        let mut ok_count = 0usize;
+        let mut err_count = 0usize;
+        for entry in online.into_iter().flatten() {
+            match entry {
+                Ok(_) => ok_count += 1,
+                Err(_) => err_count += 1,
+            }
+        }
+        online_note = format!("; github {ok_count} ok, {err_count} failed");
+    }
+
+    Ok(format!(
+        "cycle {cycle}: recorded scan #{} ({}){online_note}",
+        record.id,
+        plural_repos(record.repo_count)
+    ))
+}
+
+fn cmd_watch(
+    global: &Global,
+    args: &ReposArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    watch_with_clock(global, args, env, &mut watch::SystemClock, out, err)
+}
+
+pub(crate) fn watch_with_clock<C: Clock>(
+    global: &Global,
+    args: &ReposArgs,
+    env: &Env,
+    clock: &mut C,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let (cfg, _, roots) = match resolve_roots(global, &args.roots, env, err) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    let db = match config::data_path_from(
+        env.xdg_data_home.as_deref(),
+        env.home.as_deref().and_then(Path::to_str),
+    ) {
+        Some(p) => p,
+        None => {
+            let _ = writeln!(err, "ares: cannot record scans: HOME is not set.");
+            return 1;
+        }
+    };
+    let mins = args.interval.unwrap_or(cfg.watch.interval_minutes);
+    let interval = Duration::from_secs(mins * 60);
+    watch::run_loop(clock, interval, out, err, |cycle, at, cycle_err| {
+        watch_cycle(&cfg, &roots, &db, env, cycle, at, cycle_err)
+    });
+    0
 }
 
 fn cmd_github(

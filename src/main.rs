@@ -17,6 +17,7 @@ mod stale;
 mod store;
 mod timefmt;
 mod voice;
+mod watch;
 
 #[cfg(test)]
 mod tests;

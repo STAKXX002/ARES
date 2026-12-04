@@ -4,6 +4,7 @@
 //! on the line. The first remaining word is the command.
 
 use crate::ai::ollama::valid_model_name;
+use crate::config::{MAX_WATCH_INTERVAL_MINUTES, MIN_WATCH_INTERVAL_MINUTES};
 use crate::repo::MAX_RECENT_COMMITS;
 use crate::voice::Voice;
 use std::error::Error;
@@ -18,6 +19,7 @@ pub enum Command {
     Repos(ReposArgs),
     Status(ReposArgs),
     Scan(ReposArgs),
+    Watch(ReposArgs),
     Changes,
     Github(ReposArgs),
     Notifications(NotificationsArgs),
@@ -61,6 +63,8 @@ pub struct ReposArgs {
     pub days: Option<u64>,
     /// Maximum commits per repository (`recent` only).
     pub limit: Option<usize>,
+    /// Minutes between scan cycles (`watch` only).
+    pub interval: Option<u64>,
 }
 
 /// Arguments of `ares ask`.
@@ -112,6 +116,7 @@ pub const COMMANDS: &[&str] = &[
     "repos",
     "status",
     "scan",
+    "watch",
     "changes",
     "github",
     "notifications",
@@ -203,6 +208,14 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
             )?),
             "status" => Command::Status(parse_scan_args(&rest[1..], "status", Allowed::NONE)?),
             "scan" => Command::Scan(parse_scan_args(&rest[1..], "scan", Allowed::NONE)?),
+            "watch" => Command::Watch(parse_scan_args(
+                &rest[1..],
+                "watch",
+                Allowed {
+                    interval: true,
+                    ..Allowed::NONE
+                },
+            )?),
             "stale" => Command::Stale(parse_scan_args(
                 &rest[1..],
                 "stale",
@@ -380,6 +393,7 @@ struct Allowed {
     online: bool,
     days: bool,
     limit: bool,
+    interval: bool,
 }
 
 impl Allowed {
@@ -388,6 +402,7 @@ impl Allowed {
         online: false,
         days: false,
         limit: false,
+        interval: false,
     };
 }
 
@@ -433,6 +448,24 @@ fn parse_scan_args(
                         ))
                     })?,
             );
+        } else if let Some(v) = allowed
+            .interval
+            .then(|| take_value(a, "--interval", args, &mut i))
+            .transpose()?
+            .flatten()
+        {
+            out.interval = Some(
+                v.parse::<u64>()
+                    .ok()
+                    .filter(|m| {
+                        (MIN_WATCH_INTERVAL_MINUTES..=MAX_WATCH_INTERVAL_MINUTES).contains(m)
+                    })
+                    .ok_or_else(|| {
+                        cli_err(format!(
+                            "--interval must be a whole number from {MIN_WATCH_INTERVAL_MINUTES} to {MAX_WATCH_INTERVAL_MINUTES}"
+                        ))
+                    })?,
+            );
         } else if let Some(v) = take_value(a, "--root", args, &mut i)? {
             if v.is_empty() {
                 return Err(cli_err("--root needs a non-empty path"));
@@ -464,6 +497,8 @@ COMMANDS:
                     Overview of which repositories need attention
     scan [--root PATH]... [PATH]...
                     Like status, and also record the scan in ares's own database
+    watch [--interval MINUTES] [--root PATH]... [PATH]...
+                    Loop taking periodic scan snapshots into ares's database
     changes         Compare the last two recorded scans
     ask [QUESTION] [--model NAME] [--dry-run] [--online] [--alias]
         [--show-rejected] [--root PATH]...
