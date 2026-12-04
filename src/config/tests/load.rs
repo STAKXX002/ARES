@@ -424,3 +424,13 @@ online_every = 4
     assert!(load("[watch]\nonline_every = \"2\"\n").is_err());
     assert!(load("[watch]\nunknown_key = 1\n").is_err());
 }
+
+#[test]
+fn oversized_config_file_is_rejected() {
+    let t = TempDir::new();
+    let cfg = t.path().join("big.toml");
+    let big = format!("# {}\n", "a".repeat(2 * 1024 * 1024));
+    fs::write(&cfg, big).unwrap();
+    let err = Config::load(&cfg, None).unwrap_err();
+    assert!(err.message.contains("too large"), "{err}");
+}

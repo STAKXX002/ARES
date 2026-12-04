@@ -12,9 +12,11 @@ use super::{
 use crate::ai::ollama::valid_model_name;
 use std::error::Error;
 use std::fmt;
-use std::fs;
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+
+const MAX_CONFIG_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigError {
@@ -194,16 +196,40 @@ impl Config {
     /// Load config from a file. A missing file is not an error: it yields
     /// the defaults. Any other problem is reported with the file path.
     pub fn load(path: &Path, home: Option<&Path>) -> Result<Config, ConfigError> {
-        match fs::read_to_string(path) {
-            Ok(text) => Config::from_toml(&text, home).map_err(|e| ConfigError {
-                line: e.line,
-                message: format!("{}: {}", path.display(), e.message),
-            }),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(e) => Err(ConfigError {
+        let file = match File::open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
+            Err(e) => {
+                return Err(ConfigError {
+                    line: None,
+                    message: format!("cannot read {}: {}", path.display(), e),
+                })
+            }
+        };
+        let mut buf = Vec::new();
+        if let Err(e) = file.take(MAX_CONFIG_BYTES as u64 + 1).read_to_end(&mut buf) {
+            return Err(ConfigError {
                 line: None,
                 message: format!("cannot read {}: {}", path.display(), e),
-            }),
+            });
         }
+        if buf.len() > MAX_CONFIG_BYTES {
+            return Err(ConfigError {
+                line: None,
+                message: format!(
+                    "{}: config file is too large (limit {} bytes)",
+                    path.display(),
+                    MAX_CONFIG_BYTES
+                ),
+            });
+        }
+        let text = String::from_utf8(buf).map_err(|_| ConfigError {
+            line: None,
+            message: format!("{}: config file is not valid UTF-8", path.display()),
+        })?;
+        Config::from_toml(&text, home).map_err(|e| ConfigError {
+            line: e.line,
+            message: format!("{}: {}", path.display(), e.message),
+        })
     }
 }
