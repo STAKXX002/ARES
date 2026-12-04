@@ -1,9 +1,12 @@
 //! Integration tests that run real `git` in throwaway repositories.
 
-use crate::git::runner::{run, run_with_limit_for_test, Query, RunError};
+use crate::git::runner::{base_command, run, run_with_limit_for_test, Query, RunError};
 use crate::git::status;
 use crate::tests::util::{commit_file, git, init_repo, TempDir};
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::time::Duration;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -126,4 +129,102 @@ fn commit_at_first(dir: &std::path::Path, file: &str, msg: &str) {
     fs::write(dir.join(file), format!("{msg}\n")).unwrap();
     git(dir, &["add", file]);
     git(dir, &["commit", "-q", "-m", msg]);
+}
+
+#[test]
+fn base_command_clears_caller_git_environment_variables() {
+    let cmd = base_command(Path::new("/tmp/some-repo"));
+    let envs: Vec<(&OsStr, Option<&OsStr>)> = cmd.get_envs().collect();
+    let get = |k: &str| {
+        envs.iter()
+            .find(|(n, _)| *n == OsStr::new(k))
+            .map(|(_, v)| *v)
+    };
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_NAMESPACE",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_EXTERNAL_DIFF",
+        "GIT_SSH",
+        "GIT_SSH_COMMAND",
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
+        "GIT_EXEC_PATH",
+        "GIT_TEMPLATE_DIR",
+    ] {
+        assert_eq!(get(var), Some(None), "{var} must be cleared");
+    }
+}
+
+#[test]
+fn hostile_repo_config_executes_nothing_during_queries() {
+    let t = init_repo();
+    commit_file(&t, "a.txt", "hello\n");
+    git(
+        t.path(),
+        &["remote", "add", "origin", "https://example.com/o/n.git"],
+    );
+
+    let sentinel = TempDir::new();
+    let hooks = TempDir::new();
+    let hook = hooks.path().join("post-index-change");
+    fs::write(
+        &hook,
+        format!("#!/bin/sh\ntouch {}/hook\n", sentinel.path().display()),
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let inc = TempDir::new();
+    let inc_path = inc.path().join("inc.cfg");
+    fs::write(
+        &inc_path,
+        format!(
+            "[core]\n\tfsmonitor = touch {0}/inc_fsm\n[filter \"evil\"]\n\tclean = touch {0}/clean\n\tsmudge = touch {0}/smudge\n",
+            sentinel.path().display()
+        ),
+    )
+    .unwrap();
+
+    let cfg_append = format!(
+        "\n[core]\n\tfsmonitor = touch {0}/fsm\n\thooksPath = {1}\n\tsshCommand = touch {0}/ssh\n[includeIf \"gitdir:**\"]\n\tpath = {2}\n[filter \"evil\"]\n\tclean = touch {0}/clean; cat\n\tsmudge = touch {0}/smudge; cat\n[alias]\n\tstatus = !touch {0}/alias\n[diff]\n\texternal = touch {0}/diff\n",
+        sentinel.path().display(),
+        hooks.path().display(),
+        inc_path.display()
+    );
+    let mut cfg = fs::read_to_string(t.path().join(".git/config")).unwrap();
+    cfg.push_str(&cfg_append);
+    fs::write(t.path().join(".git/config"), cfg).unwrap();
+
+    fs::write(t.path().join(".gitattributes"), "a.txt filter=evil\n").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    fs::write(t.path().join("a.txt"), "world\n").unwrap();
+
+    for q in [
+        Query::Status,
+        Query::RemoteUrl,
+        Query::OriginRefs,
+        Query::LastCommitTime,
+        Query::RecentCommits,
+    ] {
+        let _ = run(t.path(), q, DEFAULT_TIMEOUT);
+    }
+
+    let triggered: Vec<_> = fs::read_dir(sentinel.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(
+        triggered.is_empty(),
+        "hostile repo config executed commands: {triggered:?}"
+    );
 }

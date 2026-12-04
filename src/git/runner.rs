@@ -17,7 +17,9 @@ use crate::proc::{self, ProcError};
 use crate::redact::redact;
 use std::error::Error;
 use std::fmt;
-use std::io;
+use std::fs::OpenOptions;
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -107,16 +109,138 @@ impl fmt::Display for RunError {
 
 impl Error for RunError {}
 
-fn base_command(repo: &Path) -> Command {
+const CLEARED_GIT_ENV: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_EXEC_PATH",
+    "GIT_TEMPLATE_DIR",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "GIT_PAGER",
+    "SSH_ASKPASS",
+];
+
+pub(super) fn base_command(repo: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("--no-optional-locks")
-        .args(["-c", "core.fsmonitor=false"])
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.sshCommand=false",
+            "-c",
+            "core.pager=cat",
+            "-c",
+            "diff.external=false",
+        ])
         .arg("-C")
-        .arg(repo)
-        .env("GIT_OPTIONAL_LOCKS", "0")
+        .arg(repo);
+    for (k, _) in std::env::vars_os() {
+        if k.to_string_lossy().starts_with("GIT_") {
+            cmd.env_remove(k);
+        }
+    }
+    for k in CLEARED_GIT_ENV {
+        cmd.env_remove(k);
+    }
+    cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C");
     cmd
+}
+
+const MAX_CONFIG_PROBE_BYTES: usize = 256 * 1024;
+
+/// Fast pre-check: returns `false` only when `<repo>/.git/config` is a normal
+/// file containing neither `filter` nor `include` (ASCII case-insensitive).
+fn may_have_repo_filters(repo: &Path) -> bool {
+    let dot_git = repo.join(".git");
+    let Ok(meta) = std::fs::symlink_metadata(&dot_git) else {
+        return false;
+    };
+    if !meta.is_dir() {
+        // Worktree/submodule `.git` file points elsewhere: let `git config` inspect.
+        return true;
+    }
+    let cfg_path = dot_git.join("config");
+    let Ok(mut file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(cfg_path)
+    else {
+        return true;
+    };
+    let mut buf = vec![0u8; MAX_CONFIG_PROBE_BYTES + 1];
+    let mut read = 0usize;
+    while read < buf.len() {
+        match file.read(&mut buf[read..]) {
+            Ok(0) => break,
+            Ok(n) => read += n,
+            Err(_) => return true,
+        }
+    }
+    if read > MAX_CONFIG_PROBE_BYTES {
+        return true;
+    }
+    let lower = String::from_utf8_lossy(&buf[..read]).to_ascii_lowercase();
+    lower.contains("filter") || lower.contains("include")
+}
+
+fn capture_git(
+    cmd: Command,
+    timeout: Duration,
+    max_output: usize,
+) -> Result<proc::Captured, RunError> {
+    proc::run_capture(cmd, timeout, max_output).map_err(|e| match e {
+        ProcError::Spawn(e) => RunError::Spawn(e),
+        ProcError::Io(e) => RunError::Io(e),
+        ProcError::Timeout(d) => RunError::Timeout(d),
+        ProcError::OutputTooLarge { limit } => RunError::OutputTooLarge { limit },
+    })
+}
+
+/// Refuse `git status` if the repository's local config (or included files)
+/// defines external `filter.*` commands, which `git status` would execute
+/// when hashing stat-dirty tracked files.
+fn ensure_no_repo_filters(repo: &Path, timeout: Duration) -> Result<(), RunError> {
+    if !may_have_repo_filters(repo) {
+        return Ok(());
+    }
+    let mut cmd = base_command(repo);
+    cmd.args([
+        "config",
+        "--local",
+        "--includes",
+        "--name-only",
+        "--get-regexp",
+        r"^filter\..*\.(clean|smudge|process)$",
+    ]);
+    let captured = capture_git(cmd, timeout, 64 * 1024)?;
+    // `git config --get-regexp` exits 0 when matches exist, 1 when none exist.
+    if captured.status.success() && !captured.stdout.is_empty() {
+        return Err(RunError::Failed {
+            code: None,
+            stderr:
+                "refused to inspect repository: local git config defines an external filter driver"
+                    .to_string(),
+        });
+    }
+    Ok(())
 }
 
 /// Run a query in `repo` and return its stdout, decoded lossily as UTF-8.
@@ -130,14 +254,12 @@ fn run_limited(
     timeout: Duration,
     max_output: usize,
 ) -> Result<String, RunError> {
+    if query == Query::Status {
+        ensure_no_repo_filters(repo, timeout)?;
+    }
     let mut cmd = base_command(repo);
     cmd.args(query.args());
-    let captured = proc::run_capture(cmd, timeout, max_output).map_err(|e| match e {
-        ProcError::Spawn(e) => RunError::Spawn(e),
-        ProcError::Io(e) => RunError::Io(e),
-        ProcError::Timeout(d) => RunError::Timeout(d),
-        ProcError::OutputTooLarge { limit } => RunError::OutputTooLarge { limit },
-    })?;
+    let captured = capture_git(cmd, timeout, max_output)?;
 
     if !captured.status.success() {
         return Err(RunError::Failed {
