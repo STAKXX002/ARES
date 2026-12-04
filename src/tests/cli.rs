@@ -415,3 +415,25 @@ fn index_and_files_commands_parse_and_validate() {
     assert!(err("files duplicates --min-size nope").contains("--min-size"));
     assert!(err("files duplicates extra").contains("unexpected argument"));
 }
+
+#[test]
+fn recent_command_accepts_limit_and_rejects_bad_limits() {
+    match cmd("recent") {
+        Command::Recent(r) => {
+            assert_eq!(r.limit, None);
+            assert!(r.roots.is_empty());
+        }
+        other => panic!("{other:?}"),
+    }
+    match cmd("recent --limit 5 --root /a /b") {
+        Command::Recent(r) => {
+            assert_eq!(r.limit, Some(5));
+            assert_eq!(r.roots, vec![PathBuf::from("/a"), PathBuf::from("/b")]);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(err("recent --limit 0").contains("--limit"));
+    assert!(err("recent --limit 51").contains("--limit"));
+    assert!(err("recent --limit nope").contains("--limit"));
+    assert!(err("repos --limit 3").contains("unknown option"));
+}

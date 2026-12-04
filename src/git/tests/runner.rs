@@ -110,3 +110,20 @@ fn oversized_git_output_is_rejected_instead_of_buffered() {
     // And the same repository is fine under the real limit.
     assert!(run(t.path(), Query::Status, DEFAULT_TIMEOUT).is_ok());
 }
+
+#[test]
+fn recent_commits_query_reads_real_repo_log_across_branches() {
+    let t = init_repo();
+    commit_at_first(t.path(), "a.txt", "initial");
+    git(t.path(), &["checkout", "-q", "-b", "feature"]);
+    commit_at_first(t.path(), "b.txt", "on-feature");
+    let raw = run(t.path(), Query::RecentCommits, DEFAULT_TIMEOUT).unwrap();
+    assert!(raw.contains("initial"));
+    assert!(raw.contains("on-feature"));
+}
+
+fn commit_at_first(dir: &std::path::Path, file: &str, msg: &str) {
+    fs::write(dir.join(file), format!("{msg}\n")).unwrap();
+    git(dir, &["add", file]);
+    git(dir, &["commit", "-q", "-m", msg]);
+}

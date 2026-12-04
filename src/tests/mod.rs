@@ -10,6 +10,7 @@ mod facts;
 mod github;
 mod index;
 mod proc;
+mod recent;
 mod redact;
 mod render;
 mod repo;
