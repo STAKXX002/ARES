@@ -7,7 +7,7 @@ or is still only a design target.
 ## Guarantees
 
 1. **Read-only by default.** Inspection never writes to user files.
-   *Enforced today.* `repos`, `status`, `changes`, `files search`,
+   *Enforced today.* `repos`, `status`, `changes`, `recent`, `files search`,
    `files duplicates`, and `config` write nothing to user files. (If an
    older ARES database needs a schema upgrade, opening it applies that to
    ARES's own database only.) `scan` and `index` write only to ARES's own
@@ -50,26 +50,30 @@ or is still only a design target.
    is not loopback before it connects. When a cloud backend is added it must
    be off by default, opt-in per run, with aliasing and an inspectable payload.
 7. **Untrusted text is data.** Directory names, indexed file names,
-   documentation excerpts, and Git error text can be attacker-controlled.
-   Control characters in them are replaced before printing, so a crafted
-   name or file cannot inject terminal escape sequences. *Enforced today
+   documentation excerpts, commit subjects, notification titles, and Git error
+   text can be attacker-controlled. Control characters in them are replaced or
+   stripped before printing, so a crafted name, commit, notification, or file
+   cannot inject terminal escape sequences. Commit subjects and notification
+   titles are never passed into AI facts or model payloads. *Enforced today
    and tested.* Text a model returns gets the same treatment. See the AI
    layer below for prompt injection.
 
 ## GitHub access
 
-`ares github --online` is the only part of ARES that uses the network, and
-only when you pass `--online`. It does so by running your own `gh`.
+`ares notifications` and the `--online` modes (`ares github --online` and
+`ares ask --online`) are the only parts of ARES that touch GitHub, and only when
+you invoke them explicitly. They do so by running your own `gh`.
 
 - **ARES never handles a token.** It does not read, store, or print one.
-- **Only fixed read requests can be made.** Callers choose from four
+- **Only fixed read requests can be made.** Callers choose from five
   request kinds (repository details, open pull requests, latest workflow
-  run, and a branch comparison). Each is `gh api --method GET --hostname github.com` plus a
-  path built from a validated owner, repository name, branch, and (for the
-  comparison) a full-length lowercase commit id, and always beginning with
-  `repos/`. There is no way to add a
-  request body, field flags, another HTTP method, or another endpoint.
-  Tests check every call `gh` receives.
+  run, branch comparison, and GitHub notifications). Each is `gh api --method GET --hostname github.com`
+  plus either a `repos/` path built from a validated owner, repository name,
+  branch, and (for the comparison) a full-length lowercase commit id, or the
+  fixed `notifications` endpoint with bounded page size. There is no way to
+  add a request body, field flags, another HTTP method (such as `PATCH` or
+  `PUT` to mark notifications read), or another endpoint. Tests check every
+  call `gh` receives.
 - **Your login is broader than ARES needs.** A normal `gh` login has scopes
   such as `repo` and `workflow`, which could modify things. ARES cannot be
   stopped by GitHub from misbehaving with that token, so its safety here
@@ -83,10 +87,12 @@ only when you pass `--online`. It does so by running your own `gh`.
   passes through redaction (GitHub tokens, URL passwords, authorization
   headers) before it can be shown. Debug logging variables (`GH_DEBUG`,
   `DEBUG`) are removed from the environment `gh` runs in.
-- **Little goes out.** The requests contain `owner/name` of repositories
-  whose `origin` is on github.com, the default branch name GitHub reported,
-  and the commit id your clone last fetched for that branch. No file
-  contents, local paths, or commit messages are sent.
+- **Little goes out.** Repository requests send only `owner/name` of
+  repositories whose `origin` is on github.com, the default branch name
+  GitHub reported, and the commit id your clone last fetched for that branch.
+  Notifications requests send only `notifications?per_page=50` (or
+  `notifications?all=true&per_page=50`). No file contents, local paths, or
+  commit messages are sent.
 
 ## The AI layer
 
@@ -165,9 +171,9 @@ modified. Only the newest 1000 repository scans are kept.
 
 - Symlinks are never followed during discovery or file indexing (and file
   opens during indexing and duplicate checks pass `O_NOFOLLOW`).
-- The network is used only for `ares github --online` and `ares ask --online`
-  (through your own `gh`), and for `ares ask`, which talks to Ollama on
-  `127.0.0.1` only.
+- The network is used only when you explicitly invoke `ares notifications`,
+  `ares github --online`, or `ares ask --online` (through your own `gh`), and
+  for `ares ask`, which talks to Ollama on `127.0.0.1` only.
 - Three direct dependencies (`rusqlite` with bundled SQLite, `serde_json`,
   and `libc`) plus their transitive crates, pinned in `Cargo.lock`. Review
   lockfile changes like any other code.

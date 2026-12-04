@@ -20,8 +20,7 @@ questions about your projects through a model running on your own machine
 works offline. Only `ares scan` and `ares index` write anything, and only
 to ARES's own database.
 
-Not implemented yet: GitHub notifications, a cloud AI backend, background
-service mode. See the roadmap.
+Not implemented yet: a cloud AI backend, background service mode. See the roadmap.
 
 ## Build and run
 
@@ -47,6 +46,8 @@ in the config file.
 | `ares scan [--root PATH]... [PATH]...` | Same report as `status`, and also records a snapshot in ARES's database. Reports how the previous recorded scan compares in size and age. |
 | `ares changes` | Compare the last two recorded scans: new and removed repositories, repos that became dirty or clean, unpushed commits that appeared or were pushed, branch switches, and repos that became unreadable. Read-only. |
 | `ares github [--online] [--root PATH]... [PATH]...` | Show which repositories have a github.com `origin`, as `owner/name`. By default this reads local git configuration only. With `--online` it also reports open pull requests, open issues, the latest CI run on the default branch, the last push, and whether GitHub has commits you have not fetched, using your `gh` login. |
+| `ares notifications [--all]` | List GitHub notifications through your `gh` login, grouped by repository with counts first (unread only by default, or read and unread with `--all`). Strictly `GET` and never marks notifications as read. Requires explicit invocation. |
+| `ares recent [--limit N] [--root PATH]... [PATH]...` | Show the newest `N` commits across local branches per repository (default `3`, max `50`). Commit subjects have control characters stripped and are never sent to facts or AI prompts. Offline and read-only. |
 | `ares stale [--days N] [--root PATH]... [PATH]...` | List repositories whose newest commit (on any local branch) is at least N days old, longest-quiet first, with any uncommitted files or unpushed commits that suggest unfinished work. Default 90 days. Offline and read-only. |
 | `ares ask [QUESTION] [--model NAME] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...` | Asks a model running on this machine (Ollama) about your projects. The model sees only numbered measured facts, and its answer is checked against them before anything is shown. `--dry-run` prints exactly what the model would receive and sends nothing. See "Asking questions" below. |
 | `ares index [--root PATH]... [PATH]...` | Index files under configured or given roots into ARES's SQLite database. Skips `.git`, excluded directories, symlinks, and model weights; records metadata only for secret-like files; stores up to 64 KiB of text for allowlisted docs. |
@@ -223,9 +224,9 @@ prints the complete payload and sends nothing. It is built from numbered
 
 What goes in: counts and ages that ARES read itself (uncommitted files,
 unpushed commits, days since the last commit, and with `--online`, GitHub pull
-request, issue, CI, and fetch counts), plus the repository's directory name.
+request, issue, CI, fetch, and unread notification counts), plus the repository's directory name.
 
-What never goes in: file contents, commit messages, branch names, git or `gh`
+What never goes in: file contents, commit messages, notification titles, branch names, git or `gh`
 error text, remote URLs, or paths. Facts are fixed sentences filled with
 numbers, so repository-controlled text cannot reach a model except the
 directory name, which is JSON-escaped and length-limited.
@@ -358,6 +359,12 @@ GH_TOKEN=<fine-grained token: metadata, issues, pull requests, actions: read> \
     ares github --online ~/projects
 ```
 
+`ares notifications` queries `GET /notifications` (bounded to one page of 50;
+use `--all` to include read threads) and never modifies thread state. It needs
+the classic `notifications` scope (`gh auth refresh -s notifications`). When a
+token lacks access or hits HTTP 401, 403, 404, or rate limits, ARES prints an
+actionable error without storing or exposing tokens.
+
 ## Dependencies
 
 Three direct dependencies, all pinned in `Cargo.lock`:
@@ -434,13 +441,13 @@ CI also builds and runs `cargo test` on the minimum supported Rust version
   - [x] Resource measurement script
   - [x] SQLite storage (scan history)
   - [x] Basic file indexing
-- [ ] Phase 2: GitHub awareness
+- [x] Phase 2: GitHub awareness
   - [x] Identify GitHub repositories from local remotes
   - [x] Pull requests, issues, latest CI result, last push (through your `gh` login)
   - [x] Compare your last fetch with GitHub (fetch needed, diverged, rewritten)
   - [x] Stale-repository detection (`ares stale`)
-  - [ ] Recent commits
-  - [ ] Notifications
+  - [x] Recent commits (`ares recent`)
+  - [x] Notifications (`ares notifications`)
 - [ ] Phase 3: AI layer (local Ollama, optional Groq)
   - [x] Verified facts with stable ids
   - [x] Exact payload and `ares ask --dry-run`
