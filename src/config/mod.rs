@@ -15,6 +15,7 @@ pub struct Config {
     pub stale: StaleConfig,
     pub github: GithubConfig,
     pub ai: AiConfig,
+    pub index: IndexConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +84,41 @@ pub const DEFAULT_AI_TIMEOUT_SECS: u64 = 120;
 pub const MIN_AI_TIMEOUT_SECS: u64 = 5;
 pub const MAX_AI_TIMEOUT_SECS: u64 = 900;
 
+pub const DEFAULT_INDEX_MAX_HASH_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_INDEX_HASH_BYTES: u64 = 1024 * 1024 * 1024;
+pub const DEFAULT_INDEX_MAX_FILES: usize = 100_000;
+pub const MAX_INDEX_FILES: usize = 1_000_000;
+pub const DEFAULT_INDEX_TIMEOUT_SECS: u64 = 60;
+pub const MAX_INDEX_TIMEOUT_SECS: u64 = 3600;
+
+/// Extra directories skipped by `ares index` in addition to `.git` and
+/// `[scan] exclude_dirs`.
+pub const DEFAULT_INDEX_EXCLUDES: &[&str] = &[
+    ".pytest_cache",
+    ".mypy_cache",
+    ".tox",
+    ".nox",
+    ".next",
+    ".nuxt",
+    ".gradle",
+    ".terraform",
+    ".sass-cache",
+    "bower_components",
+];
+
+/// Settings for `ares index`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexConfig {
+    /// Directory names to skip in addition to `[scan] exclude_dirs` and `.git`.
+    pub exclude_dirs: Vec<String>,
+    /// Largest file size eligible for content hashing and duplicate checks.
+    pub max_hash_bytes: u64,
+    /// Maximum number of non-skipped files visited in one `ares index` run.
+    pub max_files: usize,
+    /// Wall-clock time budget for one `ares index` run.
+    pub timeout_secs: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UiConfig {
     /// Name of the voice used for human-readable output.
@@ -119,6 +155,15 @@ impl Default for Config {
                 ollama_port: DEFAULT_OLLAMA_PORT,
                 timeout_secs: DEFAULT_AI_TIMEOUT_SECS,
                 unload_after: false,
+            },
+            index: IndexConfig {
+                exclude_dirs: DEFAULT_INDEX_EXCLUDES
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+                max_hash_bytes: DEFAULT_INDEX_MAX_HASH_BYTES,
+                max_files: DEFAULT_INDEX_MAX_FILES,
+                timeout_secs: DEFAULT_INDEX_TIMEOUT_SECS,
             },
         }
     }

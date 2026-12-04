@@ -4,7 +4,10 @@
 //! `roots` is reported instead of silently ignored.
 
 use super::toml_lite::{self, Entry, Value};
-use super::{Config, MAX_AI_TIMEOUT_SECS, MAX_PARALLEL_LIMIT, MAX_STALE_DAYS, MIN_AI_TIMEOUT_SECS};
+use super::{
+    Config, MAX_AI_TIMEOUT_SECS, MAX_INDEX_FILES, MAX_INDEX_HASH_BYTES, MAX_INDEX_TIMEOUT_SECS,
+    MAX_PARALLEL_LIMIT, MAX_STALE_DAYS, MIN_AI_TIMEOUT_SECS,
+};
 use crate::ai::ollama::valid_model_name;
 use std::error::Error;
 use std::fmt;
@@ -80,6 +83,17 @@ fn want_str_array(entry: &Entry) -> Result<&Vec<String>, ConfigError> {
     }
 }
 
+fn want_plain_dirs(entry: &Entry) -> Result<Vec<String>, ConfigError> {
+    let v = want_str_array(entry)?;
+    if let Some(bad) = v.iter().find(|n| n.is_empty() || n.contains('/')) {
+        return Err(cerr(
+            entry,
+            format!("exclude_dirs entry {bad:?} must be a plain directory name"),
+        ));
+    }
+    Ok(v.clone())
+}
+
 impl Config {
     /// Parse and validate config text. `home` is used to expand a leading `~`.
     pub fn from_toml(text: &str, home: Option<&Path>) -> Result<Config, ConfigError> {
@@ -109,16 +123,7 @@ impl Config {
                     cfg.scan.roots = roots;
                 }
                 ("scan", "max_depth") => cfg.scan.max_depth = want_int(e, 0, 32)? as usize,
-                ("scan", "exclude_dirs") => {
-                    let v = want_str_array(e)?;
-                    if let Some(bad) = v.iter().find(|n| n.is_empty() || n.contains('/')) {
-                        return Err(cerr(
-                            e,
-                            format!("exclude_dirs entry {bad:?} must be a plain directory name"),
-                        ));
-                    }
-                    cfg.scan.exclude_dirs = v.clone();
-                }
+                ("scan", "exclude_dirs") => cfg.scan.exclude_dirs = want_plain_dirs(e)?,
                 ("git", "timeout_secs") => cfg.git.timeout_secs = want_int(e, 1, 300)? as u64,
                 ("git", "max_parallel") => {
                     cfg.git.max_parallel = want_int(e, 1, MAX_PARALLEL_LIMIT as i64)? as usize
@@ -149,6 +154,16 @@ impl Config {
                         want_int(e, MIN_AI_TIMEOUT_SECS as i64, MAX_AI_TIMEOUT_SECS as i64)? as u64
                 }
                 ("ai", "unload_after") => cfg.ai.unload_after = want_bool(e)?,
+                ("index", "exclude_dirs") => cfg.index.exclude_dirs = want_plain_dirs(e)?,
+                ("index", "max_hash_bytes") => {
+                    cfg.index.max_hash_bytes = want_int(e, 0, MAX_INDEX_HASH_BYTES as i64)? as u64
+                }
+                ("index", "max_files") => {
+                    cfg.index.max_files = want_int(e, 1, MAX_INDEX_FILES as i64)? as usize
+                }
+                ("index", "timeout_secs") => {
+                    cfg.index.timeout_secs = want_int(e, 1, MAX_INDEX_TIMEOUT_SECS as i64)? as u64
+                }
                 ("ui", "animate") => cfg.ui.animate = want_bool(e)?,
                 ("ui", "voice") => match &e.value {
                     Value::Str(s) if !s.is_empty() => cfg.ui.voice = s.clone(),

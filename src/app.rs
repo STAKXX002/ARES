@@ -184,6 +184,15 @@ fn cmd_config(global: &Global, env: &Env, out: &mut dyn Write, err: &mut dyn Wri
     let _ = writeln!(out, "ai.ollama_port:     {}", cfg.ai.ollama_port);
     let _ = writeln!(out, "ai.timeout_secs:    {}", cfg.ai.timeout_secs);
     let _ = writeln!(out, "ai.unload_after:    {}", cfg.ai.unload_after);
+    let idx_excludes = if cfg.index.exclude_dirs.is_empty() {
+        "(none)".to_string()
+    } else {
+        cfg.index.exclude_dirs.join(", ")
+    };
+    let _ = writeln!(out, "index.exclude_dirs: {idx_excludes}");
+    let _ = writeln!(out, "index.max_hash_bytes: {}", cfg.index.max_hash_bytes);
+    let _ = writeln!(out, "index.max_files:    {}", cfg.index.max_files);
+    let _ = writeln!(out, "index.timeout_secs: {}", cfg.index.timeout_secs);
     0
 }
 
