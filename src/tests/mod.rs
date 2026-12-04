@@ -8,6 +8,7 @@ mod cli;
 mod discovery;
 mod facts;
 mod github;
+mod index;
 mod proc;
 mod redact;
 mod render;

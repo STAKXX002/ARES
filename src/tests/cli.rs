@@ -371,3 +371,47 @@ fn ask_show_rejected_is_off_by_default_and_a_plain_flag() {
     assert!(err("status --show-rejected").contains("unknown option"));
     assert!(help_text().contains("--show-rejected"));
 }
+
+#[test]
+fn index_and_files_commands_parse_and_validate() {
+    match cmd("index --root /a /b") {
+        Command::Index(r) => assert_eq!(r.roots, vec![PathBuf::from("/a"), PathBuf::from("/b")]),
+        other => panic!("{other:?}"),
+    }
+
+    match cmd("files search needle --ext .RS --limit 15") {
+        Command::FilesSearch(s) => {
+            assert_eq!(s.query, "needle");
+            assert_eq!(s.ext.as_deref(), Some("rs"));
+            assert_eq!(s.limit, 15);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    match cmd("files search foo") {
+        Command::FilesSearch(s) => {
+            assert_eq!(s.query, "foo");
+            assert_eq!(s.ext, None);
+            assert_eq!(s.limit, 50);
+        }
+        other => panic!("{other:?}"),
+    }
+
+    match cmd("files duplicates --min-size 1024") {
+        Command::FilesDuplicates(d) => assert_eq!(d.min_size, 1024),
+        other => panic!("{other:?}"),
+    }
+    match cmd("files duplicates") {
+        Command::FilesDuplicates(d) => assert_eq!(d.min_size, 1),
+        other => panic!("{other:?}"),
+    }
+
+    assert!(err("files").contains("needs a subcommand"));
+    assert!(err("files nope").contains("unknown 'files' subcommand"));
+    assert!(err("files search").contains("non-empty query"));
+    assert!(err("files search a b").contains("single query"));
+    assert!(err("files search a --limit 0").contains("--limit"));
+    assert!(err("files search a --ext /").contains("--ext"));
+    assert!(err("files duplicates --min-size nope").contains("--min-size"));
+    assert!(err("files duplicates extra").contains("unexpected argument"));
+}
