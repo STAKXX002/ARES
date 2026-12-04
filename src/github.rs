@@ -36,7 +36,9 @@ pub fn parse_remote(url: &str) -> Option<RepoRef> {
     let url = url.trim();
     if url.is_empty()
         || url.len() > MAX_URL_LEN
-        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+        || url
+            .chars()
+            .any(|c| c.is_whitespace() || crate::redact::is_terminal_unsafe(c))
     {
         return None;
     }

@@ -741,10 +741,7 @@ fn cmd_notifications(
             0
         }
         Err(e) => {
-            let clean_err: String = e
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
+            let clean_err = crate::redact::clean_terminal(&e, ' ');
             let _ = writeln!(
                 err,
                 "ares: {}",

@@ -138,7 +138,8 @@ fn error_text(body: &[u8]) -> String {
         .ok()
         .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_else(|| text.to_string());
-    let one_line = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clean_msg = crate::redact::clean_terminal(&msg, ' ');
+    let one_line = clean_msg.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean = redact(&one_line);
     if clean.chars().count() > MAX_ERROR_TEXT {
         let cut: String = clean.chars().take(MAX_ERROR_TEXT).collect();

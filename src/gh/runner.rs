@@ -180,7 +180,8 @@ pub(super) fn command(program: &Path, endpoint: &str) -> Command {
 }
 
 fn trim_error(s: &str) -> String {
-    let one_line = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clean_ws = crate::redact::clean_terminal(s, ' ');
+    let one_line = clean_ws.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean = redact(&one_line);
     if clean.chars().count() > MAX_ERROR_TEXT {
         let cut: String = clean.chars().take(MAX_ERROR_TEXT).collect();

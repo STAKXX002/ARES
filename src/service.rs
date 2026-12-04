@@ -42,7 +42,7 @@ fn validate_path_text(p: &Path, label: &str) -> Result<String, String> {
     if s.is_empty() {
         return Err(format!("{label} is empty"));
     }
-    if s.chars().any(char::is_control) {
+    if s.chars().any(crate::redact::is_terminal_unsafe) {
         return Err(format!("{label} contains control characters"));
     }
     Ok(s.to_string())

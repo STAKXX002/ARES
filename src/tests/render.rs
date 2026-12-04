@@ -908,3 +908,20 @@ fn stale_shows_scan_warnings() {
     );
     assert!(out.contains("warning: could not read /x/locked: denied"));
 }
+
+#[test]
+fn c1_controls_and_bidi_overrides_are_sanitized_in_terminal_output() {
+    let hostile = "r\u{0085}ep\u{009B}31m\u{202E}txt\u{2066}iso\u{2069}\u{200F}\u{061C}";
+    let mut s = st(0, None);
+    s.branch = Some(hostile.into());
+    let reports = vec![rep(hostile, Ok(s))];
+    let out = repos(&reports, &[], &opts(Voice::Plain, false));
+    for forbidden in [
+        '\u{0085}', '\u{009B}', '\u{202E}', '\u{2066}', '\u{2069}', '\u{200F}', '\u{061C}',
+    ] {
+        assert!(
+            !out.contains(forbidden),
+            "render leaked {forbidden:?} in {out:?}"
+        );
+    }
+}

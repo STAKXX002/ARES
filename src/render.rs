@@ -69,9 +69,7 @@ fn single_line(s: &str) -> String {
 /// repositories, which may be attacker-controlled. Printing them raw would
 /// let a crafted name inject terminal escape sequences into the output.
 fn clean(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect()
+    crate::redact::clean_terminal(s, '?')
 }
 
 /// Render the full `repos` report.

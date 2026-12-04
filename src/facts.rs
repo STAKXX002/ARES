@@ -128,8 +128,8 @@ fn plural(n: u64, one: &str, many: &str) -> String {
 /// Make a directory name safe to show to a model: control characters become
 /// `?` and the length is capped.
 fn clean_name(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
+    crate::redact::clean_terminal(s, '?')
+        .chars()
         .take(MAX_NAME)
         .collect()
 }

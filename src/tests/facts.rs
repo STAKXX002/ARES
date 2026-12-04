@@ -556,3 +556,16 @@ fn unread_notifications_fact_records_only_nonzero_counts() {
         .unwrap();
     assert_eq!(n_many.predicate, "4 notifications are unread on GitHub.");
 }
+
+#[test]
+fn facts_names_strip_bidi_and_c1_controls() {
+    let reports = vec![rep("repo\u{009B}\u{202E}evil\u{2066}", st())];
+    let f = build(&reports, &no_stale(), None);
+    for ch in ['\u{009B}', '\u{202E}', '\u{2066}'] {
+        assert!(
+            !f.names.iter().any(|n| n.contains(ch)),
+            "facts leaked {ch:?}: {:?}",
+            f.names
+        );
+    }
+}

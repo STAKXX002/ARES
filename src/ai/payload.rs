@@ -67,10 +67,7 @@ impl Payload {
 /// whitespace collapse, and the length is capped. An empty result becomes the
 /// default question.
 pub fn clean_question(q: &str) -> String {
-    let flat: String = q
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let flat = crate::redact::clean_terminal(q, ' ');
     let squeezed = flat.split_whitespace().collect::<Vec<_>>().join(" ");
     let capped: String = squeezed.chars().take(MAX_QUESTION).collect();
     let capped = capped.trim().to_string();

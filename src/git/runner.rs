@@ -264,8 +264,11 @@ fn run_limited(
     if !captured.status.success() {
         return Err(RunError::Failed {
             code: captured.status.code(),
-            // Error text can echo a remote URL that contains a password.
-            stderr: redact(String::from_utf8_lossy(&captured.stderr).trim()),
+            // Error text can echo a remote URL that contains a password, or control chars.
+            stderr: crate::redact::clean_terminal(
+                &redact(String::from_utf8_lossy(&captured.stderr).trim()),
+                ' ',
+            ),
         });
     }
     Ok(String::from_utf8_lossy(&captured.stdout).into_owned())

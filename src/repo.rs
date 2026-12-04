@@ -324,10 +324,7 @@ pub struct RecentReport {
 }
 
 fn clean_subject(raw: &str) -> String {
-    let flat: String = raw
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let flat = crate::redact::clean_terminal(raw, ' ');
     flat.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

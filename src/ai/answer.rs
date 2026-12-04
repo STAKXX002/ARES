@@ -47,10 +47,7 @@ pub struct Checked {
 }
 
 fn tidy(s: &str, max: usize) -> String {
-    let flat: String = s
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let flat = crate::redact::clean_terminal(s, ' ');
     flat.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

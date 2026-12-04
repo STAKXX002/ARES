@@ -505,3 +505,19 @@ fn a_slow_model_delivers_its_first_token_before_it_finishes() {
     assert_eq!(reply.text, "AB");
     assert!(first_at.unwrap() < Duration::from_millis(300));
 }
+
+#[test]
+fn ollama_error_text_strips_c0_c1_and_bidi_controls() {
+    let (_srv, port) = server(vec![failure(
+        500,
+        "{\"error\":\"bad\u{001b}[31m\u{009b}2J\u{202e}msg\"}",
+    )]);
+    let err = Ollama::new(settings(port))
+        .unwrap()
+        .complete("p")
+        .unwrap_err()
+        .to_string();
+    for ch in ['\u{001b}', '\u{009b}', '\u{202e}'] {
+        assert!(!err.contains(ch), "error leaked {ch:?}: {err:?}");
+    }
+}

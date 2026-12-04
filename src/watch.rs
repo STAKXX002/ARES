@@ -30,10 +30,7 @@ impl Clock for SystemClock {
 /// Strip control characters and collapse whitespace into single spaces so cycle
 /// logs stay single-line and free of terminal escapes.
 pub fn sanitize_line(s: &str) -> String {
-    let cleaned: String = s
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let cleaned = crate::redact::clean_terminal(s, ' ');
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

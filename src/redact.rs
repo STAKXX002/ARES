@@ -93,6 +93,36 @@ fn redact_auth_headers(s: &str) -> String {
     out
 }
 
+/// True for Unicode bidirectional control characters (marks, embeddings,
+/// overrides, and isolates) that can spoof text direction in terminals.
+pub fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200E}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// True for C0, DEL, C1 control characters and Unicode bidi controls.
+pub fn is_terminal_unsafe(c: char) -> bool {
+    c.is_control() || is_bidi_control(c)
+}
+
+/// Replace control and bidi override characters with `replacement`.
+pub fn clean_terminal(s: &str, replacement: char) -> String {
+    s.chars()
+        .map(|c| {
+            if is_terminal_unsafe(c) {
+                replacement
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// Replace tokens, URL passwords, and authorization headers.
 pub fn redact(s: &str) -> String {
     redact_userinfo(&redact_tokens(&redact_auth_headers(s)))
