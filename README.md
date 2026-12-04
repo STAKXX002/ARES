@@ -208,7 +208,7 @@ prints the complete payload and sends nothing. It is built from numbered
 
 ```
 {"id":"F3","kind":"uncommitted","repo":"StakOS","text":"has 2 files uncommitted (0 staged, 0 unstaged, 2 untracked)."}
-{"id":"F4","kind":"quiet","repo":"StakOS","text":"has had no commit for 107 days."}
+{"id":"F4","kind":"quiet","repo":"StakOS","text":"has been quiet for 107 days since its last commit."}
 ```
 
 What goes in: counts and ages that ARES read itself (uncommitted files,
