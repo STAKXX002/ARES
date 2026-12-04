@@ -215,6 +215,45 @@ can do:
   whole on timeout.
 - ARES scans only the folders you give it.
 
+## Review log
+
+### 2026-12-04
+
+1. **Git environment leakage and repository filter execution (`src/git/runner.rs`)**:
+   - *What*: Caller `GIT_*` variables (such as `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_CONFIG_COUNT`/`KEY_*`/`VALUE_*`, `GIT_CONFIG_PARAMETERS`) and `SSH_ASKPASS` were inherited by `git`, and a repository defining `[filter "<driver>"] clean = ...` in `.git/config` (or `[includeIf]`) could execute commands during `git status`.
+   - *Impact*: Caller environment overrides could redirect `git -C <repo>` to an unintended repository or inject config; a crafted repository could achieve arbitrary command execution during `ares status` / `scan` / `repos`.
+   - *Fix*: Removed all inherited `GIT_*` variables and `SSH_ASKPASS` before setting `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`, `LC_ALL=C`; added `-c core.hooksPath=/dev/null`, `core.sshCommand=false`, `core.pager=cat`, and `diff.external=false`; and inspected `.git/config` + `git config --local --includes --name-only --get-regexp '^filter\..*\.(clean|smudge|process)$'` to refuse `Query::Status` on repositories with local external filter drivers.
+
+2. **GitHub CLI environment overrides (`src/gh/runner.rs`)**:
+   - *What*: `gh::runner::command` removed `GH_DEBUG` and `DEBUG` but left `GH_HOST`, `GH_REPO`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, and `GH_FORCE_TTY` in the child environment.
+   - *Impact*: Environment overrides could influence target host/repo resolution or terminal formatting in `gh`.
+   - *Fix*: Explicitly removed `GH_HOST`, `GH_REPO`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, and `GH_FORCE_TTY` from `gh` child processes.
+
+3. **Unicode bidi overrides and C0/C1 controls in outputs and error messages (`src/redact.rs`, `src/render.rs`, `src/facts.rs`, `src/ai/ollama.rs`, `src/gh/runner.rs`, `src/git/runner.rs`, `src/repo.rs`, `src/watch.rs`, `src/service.rs`, `src/github.rs`, `src/ai/answer.rs`, `src/ai/payload.rs`, `src/app.rs`)**:
+   - *What*: Terminal filtering checked only `char::is_control()` (missing Unicode bidirectional marks, embeddings, overrides, and isolates such as U+202E), and `ollama::error_text`, `gh::runner::trim_error`, and `git::runner` error output did not strip non-whitespace C0/C1/bidi controls.
+   - *Impact*: Malicious repository names, commit subjects, notification titles, or server errors could reorder displayed text via bidi overrides or emit terminal escape sequences in error messages.
+   - *Fix*: Added shared `is_bidi_control`, `is_terminal_unsafe`, and `clean_terminal` helpers in `src/redact.rs` and applied them across renderers, fact naming, AI answers/errors, git/gh errors, and service/watch/URL checks.
+
+4. **SQLite symlink handling, directory permissions, and negative schema version (`src/store/mod.rs`)**:
+   - *What*: `Store::open` and `Store::open_existing` followed symlinks at the database file or its parent directory, created the database file via `Connection::open` before tightening permissions to `0600`, left pre-existing permissive data directories untouched, ran without `trusted_schema = OFF`, and cast negative `PRAGMA user_version` values to `usize` in `migrate()`.
+   - *Impact*: A symlink at the database path could have its target opened and `chmod 0600` applied; a pre-existing `0755` directory or permissive umask left a brief exposure window; and a corrupted/hostile DB with `user_version = -1` silently skipped schema migrations.
+   - *Fix*: Rejected symlink parent directories and symlink DB paths (via `symlink_metadata` and `O_NOFOLLOW`), pre-created new DB files with mode `0600` (`fchmod` to `0600`, parent dir `chmod` to `0700`), enabled `PRAGMA trusted_schema = OFF`, and rejected negative `user_version`.
+
+5. **Symlink root traversal in repository discovery (`src/discovery.rs`)**:
+   - *What*: Subdirectories skipped symlinks via `DirEntry::file_type`, but `roots` passed to `discovery::discover` were opened with `fs::read_dir` without checking whether the root itself was a symlink or non-directory.
+   - *Impact*: Passing or configuring a symlinked root caused `discovery` to traverse outside the intended tree (inconsistent with `index::index_roots`).
+   - *Fix*: Checked `fs::symlink_metadata` on every root upfront and recorded symlinks and non-directories as errors instead of traversing them.
+
+6. **Unbounded config file read (`src/config/load.rs`)**:
+   - *What*: `Config::load` called `fs::read_to_string(path)` without any size limit.
+   - *Impact*: Pointing `--config` at a multi-gigabyte file or special device could allocate memory until OOM.
+   - *Fix*: Bounded `Config::load` reads to `1 MiB` (`1048576` bytes) via `std::io::Read::take`, returning a clear size-limit error.
+
+7. **Unbounded top-level key buffer in streaming JSON parser (`src/ai/stream.rs`)**:
+   - *What*: `StatementStream::push` buffered top-level JSON object keys without calling a length cap, unlike object bodies (`MAX_OBJECT_BYTES`).
+   - *Impact*: A streaming reply with a multi-megabyte key name at brace depth 1 could grow `key_buf` up to `MAX_RESPONSE` (2 MiB).
+   - *Fix*: Capped `key_buf` at `64` bytes with overflow tracking so oversized keys are discarded cleanly without matching `"statements"`.
+
 ## Reporting a vulnerability
 
 Please open a private security advisory on the GitHub repository rather
