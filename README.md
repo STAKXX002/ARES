@@ -24,7 +24,7 @@ Not implemented yet: a cloud AI backend, background service mode. See the roadma
 
 ## Build and run
 
-Requires a Rust toolchain (1.75 or newer), `git`, and a C compiler such as
+Requires a Rust toolchain (1.89 or newer), `git`, and a C compiler such as
 `gcc` (`sudo apt install build-essential`). SQLite is compiled from source as
 part of the build, so the first build takes about a minute.
 
@@ -410,7 +410,7 @@ temporary directory and measures idle, indexing, search, and duplicate checks:
 
 ## Development
 
-Requires Rust 1.75 or newer (`rust-version = "1.75"` in `Cargo.toml`), `git`,
+Requires Rust 1.89 or newer (`rust-version = "1.89"` in `Cargo.toml`), `git`,
 and a C compiler such as `gcc`.
 
 ```bash
@@ -431,7 +431,7 @@ cargo test
 ```
 
 CI also builds and runs `cargo test` on the minimum supported Rust version
-(1.75.0) and runs `cargo audit` as a non-blocking check.
+(1.89.0) and runs `cargo audit` as a non-blocking check.
 
 ## Roadmap
 
