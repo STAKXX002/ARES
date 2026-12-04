@@ -301,3 +301,97 @@ pub fn last_commit_time(path: &Path, timeout: Duration) -> Result<Option<u64>, S
         Err(e) => Err(e.to_string()),
     }
 }
+
+/// Upper bound matching the fixed `Query::RecentCommits` `-n50` flag.
+pub const MAX_RECENT_COMMITS: usize = 50;
+
+/// Longest commit subject retained for display.
+pub const MAX_SUBJECT_CHARS: usize = 120;
+
+/// One commit summary from `git log`. Subject text is untrusted and sanitized.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitSummary {
+    pub id: String,
+    pub timestamp: u64,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentReport {
+    pub path: PathBuf,
+    pub name: String,
+    pub commits: Result<Vec<CommitSummary>, String>,
+}
+
+fn clean_subject(raw: &str) -> String {
+    let flat: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    flat.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_SUBJECT_CHARS)
+        .collect()
+}
+
+/// Parse NUL-delimited `%h\x1f%ct\x1f%s` records from `git log`.
+pub fn parse_recent_commits(raw: &str, limit: usize) -> Vec<CommitSummary> {
+    let cap = limit.min(MAX_RECENT_COMMITS);
+    let mut out = Vec::new();
+    for rec in raw.split('\0') {
+        if out.len() >= cap {
+            break;
+        }
+        if rec.is_empty() {
+            continue;
+        }
+        let mut parts = rec.splitn(3, '\x1f');
+        let (Some(id), Some(ts), Some(subj)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let id = id.trim();
+        if id.is_empty() || id.len() > 20 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        let Ok(timestamp) = ts.trim().parse::<u64>() else {
+            continue;
+        };
+        out.push(CommitSummary {
+            id: id.to_string(),
+            timestamp,
+            subject: clean_subject(subj),
+        });
+    }
+    out
+}
+
+/// Read up to `limit` newest commits across local branches. Offline and read-only.
+pub fn recent_commits(
+    path: &Path,
+    timeout: Duration,
+    limit: usize,
+) -> Result<Vec<CommitSummary>, String> {
+    match runner::run(path, Query::RecentCommits, timeout) {
+        Ok(out) => Ok(parse_recent_commits(&out, limit)),
+        Err(RunError::Failed { stderr, .. }) if stderr.contains("does not have any commits") => {
+            Ok(Vec::new())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Inspect recent commits across many repositories in parallel, preserving order.
+pub fn recent_reports(
+    paths: &[PathBuf],
+    timeout: Duration,
+    max_parallel: usize,
+    limit: usize,
+) -> Vec<RecentReport> {
+    par_map(paths, max_parallel, |p| RecentReport {
+        path: p.clone(),
+        name: name_of(p),
+        commits: recent_commits(p, timeout, limit),
+    })
+}

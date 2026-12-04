@@ -8,7 +8,7 @@
 use crate::changes::{Change, Changes};
 use crate::gh::activity::{Activity, CiState, SyncState};
 use crate::index::{DuplicateReport, IndexReport};
-use crate::repo::{Remote, RemoteReport, RepoReport, RepoState};
+use crate::repo::{RecentReport, Remote, RemoteReport, RepoReport, RepoState};
 use crate::stale::StaleReport;
 use crate::store::{FileSearchHit, ScanRecord};
 use crate::timefmt;
@@ -772,5 +772,58 @@ pub fn file_duplicates(report: &DuplicateReport) -> String {
             report.skipped_unreadable
         ));
     }
+    join_lines(out)
+}
+
+/// Render the `recent` report: newest local commits per repository.
+pub fn recent(reports: &[RecentReport], scan_errors: &[(PathBuf, String)], now: u64) -> String {
+    if reports.is_empty() {
+        let mut out = vec!["No repositories found.".to_string()];
+        push_scan_warnings(&mut out, scan_errors);
+        return join_lines(out);
+    }
+
+    let with_commits = reports
+        .iter()
+        .filter(|r| matches!(&r.commits, Ok(c) if !c.is_empty()))
+        .count();
+    let empty = reports
+        .iter()
+        .filter(|r| matches!(&r.commits, Ok(c) if c.is_empty()))
+        .count();
+    let errors = reports.iter().filter(|r| r.commits.is_err()).count();
+
+    let mut head = format!(
+        "{}: {} with recent commits, {} without commits",
+        count(reports.len() as u64, "repository", "repositories"),
+        with_commits,
+        empty
+    );
+    if errors > 0 {
+        head.push_str(&format!(", {errors} could not be read"));
+    }
+    head.push('.');
+
+    let mut out = vec![head, String::new()];
+    for r in reports {
+        let name = clean(&r.name);
+        match &r.commits {
+            Ok(list) if list.is_empty() => out.push(format!("{name}  (no commits yet)")),
+            Ok(list) => {
+                out.push(name);
+                for c in list {
+                    out.push(format!(
+                        "  {}  {:<14}  {}",
+                        clean(&c.id),
+                        timefmt::ago(now, c.timestamp),
+                        clean(&single_line(&c.subject))
+                    ));
+                }
+            }
+            Err(e) => out.push(format!("{name}  ERROR: {}", clean(&single_line(e)))),
+        }
+    }
+
+    push_scan_warnings(&mut out, scan_errors);
     join_lines(out)
 }

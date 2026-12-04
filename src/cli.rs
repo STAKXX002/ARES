@@ -4,6 +4,7 @@
 //! on the line. The first remaining word is the command.
 
 use crate::ai::ollama::valid_model_name;
+use crate::repo::MAX_RECENT_COMMITS;
 use crate::voice::Voice;
 use std::error::Error;
 use std::fmt;
@@ -20,6 +21,7 @@ pub enum Command {
     Changes,
     Github(ReposArgs),
     Stale(ReposArgs),
+    Recent(ReposArgs),
     Ask(AskArgs),
     Index(ReposArgs),
     FilesSearch(SearchArgs),
@@ -50,6 +52,8 @@ pub struct ReposArgs {
     pub online: bool,
     /// Quiet threshold in days (`stale` only). Overrides the configured value.
     pub days: Option<u64>,
+    /// Maximum commits per repository (`recent` only).
+    pub limit: Option<usize>,
 }
 
 /// Arguments of `ares ask`.
@@ -98,8 +102,8 @@ fn cli_err(msg: impl Into<String>) -> CliError {
 }
 
 pub const COMMANDS: &[&str] = &[
-    "repos", "status", "scan", "changes", "github", "stale", "ask", "index", "files", "config",
-    "help", "version",
+    "repos", "status", "scan", "changes", "github", "stale", "recent", "ask", "index", "files",
+    "config", "help", "version",
 ];
 
 /// Take the value of `--name VALUE` or `--name=VALUE`.
@@ -185,6 +189,14 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
                 "stale",
                 Allowed {
                     days: true,
+                    ..Allowed::NONE
+                },
+            )?),
+            "recent" => Command::Recent(parse_scan_args(
+                &rest[1..],
+                "recent",
+                Allowed {
+                    limit: true,
                     ..Allowed::NONE
                 },
             )?),
@@ -331,6 +343,7 @@ struct Allowed {
     dirty: bool,
     online: bool,
     days: bool,
+    limit: bool,
 }
 
 impl Allowed {
@@ -338,6 +351,7 @@ impl Allowed {
         dirty: false,
         online: false,
         days: false,
+        limit: false,
     };
 }
 
@@ -366,6 +380,22 @@ fn parse_scan_args(
                     .ok()
                     .filter(|d| (1..=3650).contains(d))
                     .ok_or_else(|| cli_err("--days must be a whole number from 1 to 3650"))?,
+            );
+        } else if let Some(v) = allowed
+            .limit
+            .then(|| take_value(a, "--limit", args, &mut i))
+            .transpose()?
+            .flatten()
+        {
+            out.limit = Some(
+                v.parse::<usize>()
+                    .ok()
+                    .filter(|n| (1..=MAX_RECENT_COMMITS).contains(n))
+                    .ok_or_else(|| {
+                        cli_err(format!(
+                            "--limit must be a whole number from 1 to {MAX_RECENT_COMMITS}"
+                        ))
+                    })?,
             );
         } else if let Some(v) = take_value(a, "--root", args, &mut i)? {
             if v.is_empty() {
@@ -408,6 +438,8 @@ COMMANDS:
                     statements that failed the checks
     stale [--days N] [--root PATH]... [PATH]...
                     List repositories with no commit in N days (default 90)
+    recent [--limit N] [--root PATH]... [PATH]...
+                    List the newest N commits across local branches (default 3)
     github [--online] [--root PATH]... [PATH]...
                     Show which repositories are on GitHub. Offline by default
                     (local git only); --online adds pull requests, issues,

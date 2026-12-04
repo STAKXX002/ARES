@@ -84,6 +84,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::Changes => cmd_changes(&inv.global, env, out, err),
         Command::Github(r) => cmd_github(&inv.global, &r, env, out, err),
         Command::Stale(r) => cmd_stale(&inv.global, &r, env, out, err),
+        Command::Recent(r) => cmd_recent(&inv.global, &r, env, out, err),
         Command::Ask(a) => cmd_ask(&inv.global, &a, env, out, err),
         Command::Index(r) => cmd_index(&inv.global, &r, env, out, err),
         Command::FilesSearch(s) => cmd_files_search(&inv.global, &s, env, out, err),
@@ -583,6 +584,34 @@ fn cmd_stale(
         dirty_only: false,
     };
     let _ = write!(out, "{}", render::stale(&report, &p.found.errors, &opts));
+    0
+}
+
+const DEFAULT_RECENT_LIMIT: usize = 3;
+
+fn cmd_recent(
+    global: &Global,
+    args: &ReposArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let p = match prepare(global, args, env, err) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    let limit = args.limit.unwrap_or(DEFAULT_RECENT_LIMIT);
+    let reports = repo::recent_reports(
+        &p.found.repos,
+        p.cfg.git_timeout(),
+        p.cfg.git.max_parallel,
+        limit,
+    );
+    let _ = write!(
+        out,
+        "{}",
+        render::recent(&reports, &p.found.errors, env.now_secs)
+    );
     0
 }
 

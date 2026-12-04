@@ -41,6 +41,9 @@ pub enum Query {
     /// the epoch) of the newest commit on any local branch. Prints nothing
     /// when there are no commits.
     LastCommitTime,
+    /// `git log -z --branches -n50 --format=%h%x1f%ct%x1f%s`: up to 50 of
+    /// the newest commits across local branches.
+    RecentCommits,
 }
 
 impl Query {
@@ -60,6 +63,13 @@ impl Query {
                 "refs/remotes/origin",
             ],
             Query::LastCommitTime => &["log", "-1", "--branches", "--format=%ct"],
+            Query::RecentCommits => &[
+                "log",
+                "-z",
+                "--branches",
+                "-n50",
+                "--format=%h%x1f%ct%x1f%s",
+            ],
         }
     }
 }
