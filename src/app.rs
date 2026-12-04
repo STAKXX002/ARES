@@ -7,13 +7,14 @@ use crate::ai::ask as ai_ask;
 use crate::ai::ollama::{Ollama, Settings as OllamaSettings};
 use crate::ai::payload;
 use crate::changes;
-use crate::cli::{self, AskArgs, Command, Global, ReposArgs};
+use crate::cli::{self, AskArgs, Command, DuplicatesArgs, Global, ReposArgs, SearchArgs};
 use crate::config::{self, Config};
 use crate::discovery;
 use crate::facts;
 use crate::gh;
 use crate::gh::activity::Activity;
 use crate::github::RepoRef;
+use crate::index::{self, IndexOptions};
 use crate::render::{self, RenderOptions};
 use crate::repo::{self, Remote};
 use crate::stale;
@@ -84,6 +85,9 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::Github(r) => cmd_github(&inv.global, &r, env, out, err),
         Command::Stale(r) => cmd_stale(&inv.global, &r, env, out, err),
         Command::Ask(a) => cmd_ask(&inv.global, &a, env, out, err),
+        Command::Index(r) => cmd_index(&inv.global, &r, env, out, err),
+        Command::FilesSearch(s) => cmd_files_search(&inv.global, &s, env, out, err),
+        Command::FilesDuplicates(d) => cmd_files_duplicates(&inv.global, &d, env, out, err),
     }
 }
 
@@ -210,14 +214,13 @@ struct Prepared {
     found: discovery::Discovery,
 }
 
-/// Load config, resolve the voice and roots, and discover repositories.
-/// On failure, writes the message to `err` and returns the exit code.
-fn prepare(
+/// Load config, resolve the voice and roots.
+fn resolve_roots(
     global: &Global,
-    args: &ReposArgs,
+    cli_roots: &[PathBuf],
     env: &Env,
     err: &mut dyn Write,
-) -> Result<Prepared, i32> {
+) -> Result<(Config, Voice, Vec<PathBuf>), i32> {
     let (cfg, path, _) = match load_config(global, env) {
         Ok(v) => v,
         Err(e) => {
@@ -233,10 +236,10 @@ fn prepare(
         }
     };
 
-    let roots: Vec<PathBuf> = if args.roots.is_empty() {
+    let roots: Vec<PathBuf> = if cli_roots.is_empty() {
         cfg.scan.roots.clone()
     } else {
-        args.roots.iter().map(|r| abs(r, &env.cwd)).collect()
+        cli_roots.iter().map(|r| abs(r, &env.cwd)).collect()
     };
     if roots.is_empty() {
         let _ = writeln!(err, "ares: no scan roots configured.");
@@ -251,6 +254,18 @@ fn prepare(
         return Err(2);
     }
 
+    Ok((cfg, voice, roots))
+}
+
+/// Load config, resolve the voice and roots, and discover repositories.
+/// On failure, writes the message to `err` and returns the exit code.
+fn prepare(
+    global: &Global,
+    args: &ReposArgs,
+    env: &Env,
+    err: &mut dyn Write,
+) -> Result<Prepared, i32> {
+    let (cfg, voice, roots) = resolve_roots(global, &args.roots, env, err)?;
     let found = discovery::discover(&roots, &cfg.scan_options());
     Ok(Prepared { cfg, voice, found })
 }
@@ -833,6 +848,144 @@ fn print_dry_run(
         }
         if facts.names.len() > SHOWN {
             let _ = writeln!(out, "  ... and {} more", facts.names.len() - SHOWN);
+        }
+    }
+}
+
+fn cmd_index(
+    global: &Global,
+    args: &ReposArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let (cfg, _voice, roots) = match resolve_roots(global, &args.roots, env, err) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    let db = match config::data_path_from(
+        env.xdg_data_home.as_deref(),
+        env.home.as_deref().and_then(Path::to_str),
+    ) {
+        Some(p) => p,
+        None => {
+            let _ = writeln!(err, "ares: cannot record the index: HOME is not set.");
+            return 1;
+        }
+    };
+
+    let mut excludes = cfg.scan.exclude_dirs.clone();
+    excludes.extend(cfg.index.exclude_dirs.iter().cloned());
+    let opts = IndexOptions {
+        exclude_dirs: excludes,
+        max_hash_bytes: cfg.index.max_hash_bytes,
+        max_files: cfg.index.max_files,
+        timeout: Duration::from_secs(cfg.index.timeout_secs),
+        now_secs: env.now_secs,
+    };
+
+    let result =
+        Store::open(&db).and_then(|mut store| index::index_roots(&mut store, &roots, &opts));
+    match result {
+        Ok(report) => {
+            let _ = write!(out, "{}", render::index(&report));
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(err, "ares: could not index files: {e}");
+            1
+        }
+    }
+}
+
+fn open_existing_index(
+    global: &Global,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<Option<Store>, i32> {
+    if let Err(e) = load_config(global, env) {
+        let _ = writeln!(err, "ares: {e}");
+        return Err(1);
+    }
+    let db = match config::data_path_from(
+        env.xdg_data_home.as_deref(),
+        env.home.as_deref().and_then(Path::to_str),
+    ) {
+        Some(p) => p,
+        None => {
+            let _ = writeln!(err, "ares: cannot find the file index: HOME is not set.");
+            return Err(1);
+        }
+    };
+    let store = match Store::open_existing(&db) {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            let _ = writeln!(out, "No file index yet. Run `ares index` first.");
+            return Ok(None);
+        }
+        Err(e) => {
+            let _ = writeln!(err, "ares: could not read the file index: {e}");
+            return Err(1);
+        }
+    };
+    match store.has_file_index() {
+        Ok(true) => Ok(Some(store)),
+        Ok(false) => {
+            let _ = writeln!(out, "No file index yet. Run `ares index` first.");
+            Ok(None)
+        }
+        Err(e) => {
+            let _ = writeln!(err, "ares: could not read the file index: {e}");
+            Err(1)
+        }
+    }
+}
+
+fn cmd_files_search(
+    global: &Global,
+    args: &SearchArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let store = match open_existing_index(global, env, out, err) {
+        Ok(Some(s)) => s,
+        Ok(None) => return 0,
+        Err(code) => return code,
+    };
+    match store.search_files(&args.query, args.ext.as_deref(), args.limit) {
+        Ok(hits) => {
+            let _ = write!(out, "{}", render::file_search(&args.query, &hits));
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(err, "ares: could not search the file index: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_files_duplicates(
+    global: &Global,
+    args: &DuplicatesArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let store = match open_existing_index(global, env, out, err) {
+        Ok(Some(s)) => s,
+        Ok(None) => return 0,
+        Err(code) => return code,
+    };
+    match index::find_duplicates(&store, args.min_size) {
+        Ok(report) => {
+            let _ = write!(out, "{}", render::file_duplicates(&report));
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(err, "ares: could not check duplicates: {e}");
+            1
         }
     }
 }

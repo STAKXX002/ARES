@@ -21,6 +21,23 @@ pub enum Command {
     Github(ReposArgs),
     Stale(ReposArgs),
     Ask(AskArgs),
+    Index(ReposArgs),
+    FilesSearch(SearchArgs),
+    FilesDuplicates(DuplicatesArgs),
+}
+
+/// Arguments of `ares files search`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchArgs {
+    pub query: String,
+    pub ext: Option<String>,
+    pub limit: usize,
+}
+
+/// Arguments of `ares files duplicates`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicatesArgs {
+    pub min_size: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -81,7 +98,8 @@ fn cli_err(msg: impl Into<String>) -> CliError {
 }
 
 pub const COMMANDS: &[&str] = &[
-    "repos", "status", "scan", "changes", "github", "stale", "ask", "config", "help", "version",
+    "repos", "status", "scan", "changes", "github", "stale", "ask", "index", "files", "config",
+    "help", "version",
 ];
 
 /// Take the value of `--name VALUE` or `--name=VALUE`.
@@ -171,6 +189,8 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
                 },
             )?),
             "ask" => Command::Ask(parse_ask(&rest[1..])?),
+            "index" => Command::Index(parse_scan_args(&rest[1..], "index", Allowed::NONE)?),
+            "files" => parse_files(&rest[1..])?,
             "github" => Command::Github(parse_scan_args(
                 &rest[1..],
                 "github",
@@ -225,6 +245,84 @@ fn parse_ask(args: &[String]) -> Result<AskArgs, CliError> {
         i += 1;
     }
     Ok(out)
+}
+
+const DEFAULT_SEARCH_LIMIT: usize = 50;
+const MAX_SEARCH_LIMIT: usize = 1000;
+const DEFAULT_MIN_DUP_SIZE: u64 = 1;
+
+fn parse_files(args: &[String]) -> Result<Command, CliError> {
+    let Some(sub) = args.first() else {
+        return Err(cli_err(
+            "'files' needs a subcommand: 'search' or 'duplicates'",
+        ));
+    };
+    match sub.as_str() {
+        "search" => parse_files_search(&args[1..]),
+        "duplicates" => parse_files_duplicates(&args[1..]),
+        other => Err(cli_err(format!(
+            "unknown 'files' subcommand '{other}'. Available subcommands: search, duplicates"
+        ))),
+    }
+}
+
+fn parse_files_search(args: &[String]) -> Result<Command, CliError> {
+    let mut query: Option<String> = None;
+    let mut ext: Option<String> = None;
+    let mut limit = DEFAULT_SEARCH_LIMIT;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if let Some(v) = take_value(a, "--ext", args, &mut i)? {
+            let trimmed = v.trim().trim_start_matches('.').to_ascii_lowercase();
+            if trimmed.is_empty() || trimmed.contains('/') || trimmed.len() > 32 {
+                return Err(cli_err("--ext must be a plain file extension"));
+            }
+            ext = Some(trimmed);
+        } else if let Some(v) = take_value(a, "--limit", args, &mut i)? {
+            limit = v
+                .parse::<usize>()
+                .ok()
+                .filter(|n| (1..=MAX_SEARCH_LIMIT).contains(n))
+                .ok_or_else(|| cli_err("--limit must be a whole number from 1 to 1000"))?;
+        } else if a.starts_with('-') && a.len() > 1 {
+            return Err(cli_err(format!("unknown option '{a}' for 'files search'")));
+        } else if query.is_some() {
+            return Err(cli_err(
+                "files search takes a single query; put it in quotes",
+            ));
+        } else {
+            query = Some(a.to_string());
+        }
+        i += 1;
+    }
+    let query = query
+        .filter(|q| !q.trim().is_empty())
+        .ok_or_else(|| cli_err("'files search' needs a non-empty query"))?;
+    Ok(Command::FilesSearch(SearchArgs { query, ext, limit }))
+}
+
+fn parse_files_duplicates(args: &[String]) -> Result<Command, CliError> {
+    let mut min_size = DEFAULT_MIN_DUP_SIZE;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if let Some(v) = take_value(a, "--min-size", args, &mut i)? {
+            min_size = v
+                .parse::<u64>()
+                .map_err(|_| cli_err("--min-size must be a whole number of bytes"))?;
+        } else if a.starts_with('-') && a.len() > 1 {
+            return Err(cli_err(format!(
+                "unknown option '{a}' for 'files duplicates'"
+            )));
+        } else {
+            return Err(cli_err(format!(
+                "unexpected argument '{a}' for 'files duplicates'"
+            )));
+        }
+        i += 1;
+    }
+    Ok(Command::FilesDuplicates(DuplicatesArgs { min_size }))
 }
 
 /// Which optional flags a scan-style command accepts.
@@ -314,6 +412,12 @@ COMMANDS:
                     Show which repositories are on GitHub. Offline by default
                     (local git only); --online adds pull requests, issues,
                     and CI status through your `gh` login
+    index [--root PATH]... [PATH]...
+                    Index files under configured roots into ares's database
+    files search QUERY [--ext EXT] [--limit N]
+                    Search indexed filenames and allowlisted documentation
+    files duplicates [--min-size N]
+                    Find byte-identical files from the local index
     config          Show the config file location and effective settings
     help            Show this help
     version         Show the version
@@ -324,8 +428,8 @@ OPTIONS:
     -h, --help      Show this help
     -V, --version   Show the version
 
-ares never modifies your repositories or files. Only `scan` writes, and only
-to its own database.
+ares never modifies your repositories or files. Only `scan` and `index`
+write, and only to ares's own database.
 ",
         version = env!("CARGO_PKG_VERSION"),
         voices = Voice::names()

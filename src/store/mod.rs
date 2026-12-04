@@ -10,6 +10,7 @@
 
 use crate::repo::{RepoReport, RepoState};
 use rusqlite::{params, Connection};
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
 use std::fs;
@@ -156,6 +157,53 @@ pub struct ScanRecord {
     /// Seconds since the Unix epoch.
     pub started_at: u64,
     pub repo_count: usize,
+}
+
+/// Existing metadata row for incremental indexing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExistingFile {
+    pub id: i64,
+    pub size: i64,
+    pub mtime_ns: i64,
+    pub sensitive: bool,
+}
+
+/// File metadata and optional excerpt to upsert during indexing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileUpsert {
+    pub rel_path: String,
+    pub size: i64,
+    pub mtime_ns: i64,
+    pub ext: String,
+    pub sensitive: bool,
+    pub excerpt: Option<String>,
+}
+
+/// File needing a 64-bit content hash for duplicate pre-filtering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileToHash {
+    pub id: i64,
+    pub root: String,
+    pub rel_path: String,
+    pub size: u64,
+}
+
+/// One matching row returned by `ares files search`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSearchHit {
+    pub root: String,
+    pub rel_path: String,
+    pub size: u64,
+    pub ext: String,
+    pub snippet: Option<String>,
+}
+
+/// Candidate duplicate files sharing `(size, hash)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateCandidateGroup {
+    pub size: u64,
+    pub hash: u64,
+    pub paths: Vec<(String, String)>,
 }
 
 pub struct Store {
@@ -389,6 +437,333 @@ impl Store {
             .conn
             .query_row("SELECT COUNT(*) FROM scans", [], |r| r.get::<_, i64>(0))?
             as usize)
+    }
+
+    pub fn has_file_index(&self) -> Result<bool, StoreError> {
+        let has: i64 = self
+            .conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM file_scans)", [], |r| r.get(0))?;
+        Ok(has != 0)
+    }
+
+    pub fn start_file_scan(
+        &mut self,
+        started_at: u64,
+        root_count: usize,
+    ) -> Result<i64, StoreError> {
+        self.conn.execute(
+            "INSERT INTO file_scans (started_at, root_count, file_count) VALUES (?1, ?2, 0)",
+            params![started_at as i64, root_count as i64],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn finish_file_scan(
+        &mut self,
+        scan_id: i64,
+        finished_at: u64,
+        file_count: usize,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "UPDATE file_scans SET finished_at = ?1, file_count = ?2 WHERE id = ?3",
+            params![finished_at as i64, file_count as i64, scan_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_root_files(&self, root: &str) -> Result<HashMap<String, ExistingFile>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, rel_path, size, mtime_ns, sensitive FROM indexed_files WHERE root = ?1",
+        )?;
+        let mut rows = stmt.query([root])?;
+        let mut out = HashMap::new();
+        while let Some(r) = rows.next()? {
+            let rel_path: String = r.get(1)?;
+            out.insert(
+                rel_path,
+                ExistingFile {
+                    id: r.get(0)?,
+                    size: r.get(2)?,
+                    mtime_ns: r.get(3)?,
+                    sensitive: r.get::<_, i64>(4)? != 0,
+                },
+            );
+        }
+        Ok(out)
+    }
+
+    pub fn commit_index_batch(
+        &mut self,
+        root: &str,
+        scan_id: i64,
+        seen_ids: &[i64],
+        upserts: &[FileUpsert],
+    ) -> Result<(), StoreError> {
+        if seen_ids.is_empty() && upserts.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        if !seen_ids.is_empty() {
+            let mut mark = tx.prepare("UPDATE indexed_files SET last_scan = ?1 WHERE id = ?2")?;
+            for &id in seen_ids {
+                mark.execute(params![scan_id, id])?;
+            }
+        }
+        if !upserts.is_empty() {
+            let mut upsert = tx.prepare(
+                "INSERT INTO indexed_files (
+                    root, rel_path, size, mtime_ns, ext, hash, sensitive, last_scan
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7)
+                 ON CONFLICT(root, rel_path) DO UPDATE SET
+                    size = excluded.size,
+                    mtime_ns = excluded.mtime_ns,
+                    ext = excluded.ext,
+                    hash = NULL,
+                    sensitive = excluded.sensitive,
+                    last_scan = excluded.last_scan
+                 RETURNING id",
+            )?;
+            let mut put_excerpt = tx.prepare(
+                "INSERT INTO file_excerpts (file_id, content) VALUES (?1, ?2)
+                 ON CONFLICT(file_id) DO UPDATE SET content = excluded.content",
+            )?;
+            let mut del_excerpt = tx.prepare("DELETE FROM file_excerpts WHERE file_id = ?1")?;
+
+            for u in upserts {
+                let file_id: i64 = upsert.query_row(
+                    params![
+                        root,
+                        u.rel_path,
+                        u.size,
+                        u.mtime_ns,
+                        u.ext,
+                        i64::from(u.sensitive),
+                        scan_id,
+                    ],
+                    |r| r.get(0),
+                )?;
+                match &u.excerpt {
+                    Some(text) if !u.sensitive => {
+                        put_excerpt.execute(params![file_id, text])?;
+                    }
+                    _ => {
+                        del_excerpt.execute([file_id])?;
+                    }
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn prune_missing_files(&mut self, root: &str, scan_id: i64) -> Result<usize, StoreError> {
+        let deleted = self.conn.execute(
+            "DELETE FROM indexed_files WHERE root = ?1 AND last_scan != ?2",
+            params![root, scan_id],
+        )?;
+        Ok(deleted)
+    }
+
+    pub fn duplicate_size_candidates(
+        &self,
+        max_hash_bytes: u64,
+    ) -> Result<Vec<FileToHash>, StoreError> {
+        let max_bytes = i64::try_from(max_hash_bytes).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT id, root, rel_path, size
+             FROM indexed_files
+             WHERE sensitive = 0
+               AND hash IS NULL
+               AND size > 0
+               AND size <= ?1
+               AND size IN (
+                   SELECT size FROM indexed_files
+                   WHERE sensitive = 0 AND size > 0 AND size <= ?1
+                   GROUP BY size HAVING COUNT(*) > 1
+               )
+             ORDER BY size, root, rel_path",
+        )?;
+        let rows = stmt.query_map([max_bytes], |r| {
+            Ok(FileToHash {
+                id: r.get(0)?,
+                root: r.get(1)?,
+                rel_path: r.get(2)?,
+                size: r.get::<_, i64>(3)?.max(0) as u64,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn set_file_hashes(&mut self, hashes: &[(i64, u64)]) -> Result<(), StoreError> {
+        if hashes.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare("UPDATE indexed_files SET hash = ?1 WHERE id = ?2")?;
+            for &(id, hash) in hashes {
+                stmt.execute(params![hash as i64, id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn search_files(
+        &self,
+        query: &str,
+        ext: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<FileSearchHit>, StoreError> {
+        let q = query.trim();
+        if q.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let like_pattern = format!("%{}%", escape_like(q));
+        let fts = fts5_query(q);
+
+        let mut hits = Vec::new();
+        if let Some(fts_q) = fts {
+            let mut stmt = self.conn.prepare(
+                "SELECT f.root, f.rel_path, f.size, f.ext,
+                        COALESCE(
+                            (SELECT snippet(file_excerpts_fts, 0, '', '', '...', 12)
+                             FROM file_excerpts_fts
+                             WHERE file_excerpts_fts MATCH ?1 AND rowid = f.id),
+                            ''
+                        ) AS snip
+                 FROM indexed_files f
+                 WHERE f.sensitive = 0
+                   AND (?2 IS NULL OR f.ext = ?2)
+                   AND (
+                       f.id IN (SELECT rowid FROM file_excerpts_fts WHERE file_excerpts_fts MATCH ?1)
+                       OR f.rel_path LIKE ?3 ESCAPE '\\'
+                   )
+                 ORDER BY (snip != '') DESC, f.root ASC, f.rel_path ASC
+                 LIMIT ?4",
+            )?;
+            let rows = stmt.query_map(params![fts_q, ext, like_pattern, limit as i64], |r| {
+                let snip: String = r.get(4)?;
+                Ok(FileSearchHit {
+                    root: r.get(0)?,
+                    rel_path: r.get(1)?,
+                    size: r.get::<_, i64>(2)?.max(0) as u64,
+                    ext: r.get(3)?,
+                    snippet: if snip.is_empty() { None } else { Some(snip) },
+                })
+            })?;
+            for row in rows {
+                hits.push(row?);
+            }
+        } else {
+            let mut stmt = self.conn.prepare(
+                "SELECT root, rel_path, size, ext
+                 FROM indexed_files
+                 WHERE sensitive = 0
+                   AND (?1 IS NULL OR ext = ?1)
+                   AND rel_path LIKE ?2 ESCAPE '\\'
+                 ORDER BY root ASC, rel_path ASC
+                 LIMIT ?3",
+            )?;
+            let rows = stmt.query_map(params![ext, like_pattern, limit as i64], |r| {
+                Ok(FileSearchHit {
+                    root: r.get(0)?,
+                    rel_path: r.get(1)?,
+                    size: r.get::<_, i64>(2)?.max(0) as u64,
+                    ext: r.get(3)?,
+                    snippet: None,
+                })
+            })?;
+            for row in rows {
+                hits.push(row?);
+            }
+        }
+        Ok(hits)
+    }
+
+    pub fn duplicate_hash_groups(
+        &self,
+        min_size: u64,
+    ) -> Result<Vec<DuplicateCandidateGroup>, StoreError> {
+        let min_bytes = i64::try_from(min_size).unwrap_or(i64::MAX);
+        let mut groups: Vec<DuplicateCandidateGroup> = Vec::new();
+
+        let mut stmt = self.conn.prepare(
+            "SELECT size, hash, root, rel_path
+             FROM indexed_files
+             WHERE sensitive = 0
+               AND size >= ?1
+               AND size > 0
+               AND hash IS NOT NULL
+               AND (size, hash) IN (
+                   SELECT size, hash FROM indexed_files
+                   WHERE sensitive = 0 AND size >= ?1 AND size > 0 AND hash IS NOT NULL
+                   GROUP BY size, hash HAVING COUNT(*) > 1
+               )
+             ORDER BY size DESC, hash ASC, root ASC, rel_path ASC",
+        )?;
+        let mut rows = stmt.query([min_bytes])?;
+        while let Some(r) = rows.next()? {
+            let size = r.get::<_, i64>(0)?.max(0) as u64;
+            let hash = r.get::<_, i64>(1)? as u64;
+            let root: String = r.get(2)?;
+            let rel_path: String = r.get(3)?;
+            match groups.last_mut() {
+                Some(g) if g.size == size && g.hash == hash => g.paths.push((root, rel_path)),
+                _ => groups.push(DuplicateCandidateGroup {
+                    size,
+                    hash,
+                    paths: vec![(root, rel_path)],
+                }),
+            }
+        }
+
+        if min_size == 0 {
+            let mut zstmt = self.conn.prepare(
+                "SELECT root, rel_path FROM indexed_files
+                 WHERE sensitive = 0 AND size = 0
+                 ORDER BY root ASC, rel_path ASC",
+            )?;
+            let zrows =
+                zstmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let zero_paths: Vec<(String, String)> = zrows.collect::<Result<Vec<_>, _>>()?;
+            if zero_paths.len() >= 2 {
+                groups.push(DuplicateCandidateGroup {
+                    size: 0,
+                    hash: 0,
+                    paths: zero_paths,
+                });
+            }
+        }
+
+        Ok(groups)
+    }
+}
+
+fn escape_like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn fts5_query(query: &str) -> Option<String> {
+    let tokens: Vec<String> = query
+        .split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .map(|w| format!("\"{}\"", w.replace('"', "\"\"")))
+        .collect();
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens.join(" "))
     }
 }
 

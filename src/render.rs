@@ -7,9 +7,10 @@
 
 use crate::changes::{Change, Changes};
 use crate::gh::activity::{Activity, CiState, SyncState};
+use crate::index::{DuplicateReport, IndexReport};
 use crate::repo::{Remote, RemoteReport, RepoReport, RepoState};
 use crate::stale::StaleReport;
-use crate::store::ScanRecord;
+use crate::store::{FileSearchHit, ScanRecord};
 use crate::timefmt;
 use crate::voice::{seed_from, Summary, Voice};
 use std::path::PathBuf;
@@ -681,5 +682,95 @@ fn finish(
     }
 
     push_scan_warnings(&mut out, scan_errors);
+    join_lines(out)
+}
+
+/// Render the `index` summary and any read warnings.
+pub fn index(report: &IndexReport) -> String {
+    let mut out = vec![format!(
+        "Indexed {} ({} updated, {} unchanged, {} sensitive metadata-only, {} excerpts, {} hashed, {} removed).",
+        count(report.files_visited as u64, "file", "files"),
+        report.files_updated,
+        report.files_unchanged,
+        report.sensitive_files,
+        report.excerpts_stored,
+        report.hashes_computed,
+        report.pruned,
+    )];
+    if report.truncated {
+        out.push(
+            "Stopped early after reaching [index] max_files; rerun `ares index` to resume."
+                .to_string(),
+        );
+    }
+    if report.timed_out {
+        out.push(
+            "Stopped early after reaching [index] timeout_secs; rerun `ares index` to resume."
+                .to_string(),
+        );
+    }
+    push_scan_warnings(&mut out, &report.errors);
+    join_lines(out)
+}
+
+const MAX_SNIPPET_CHARS: usize = 160;
+
+/// Render `files search` results with all untrusted strings cleaned.
+pub fn file_search(query: &str, hits: &[FileSearchHit]) -> String {
+    let clean_query = clean(&single_line(query));
+    if hits.is_empty() {
+        return format!("No indexed files matched {:?}.\n", clean_query);
+    }
+    let mut out = vec![format!(
+        "Found {} matching {:?}:",
+        count(hits.len() as u64, "file", "files"),
+        clean_query
+    )];
+    out.push(String::new());
+    for h in hits {
+        let full = PathBuf::from(&h.root).join(&h.rel_path);
+        let path_text = clean(&full.display().to_string());
+        out.push(format!("{path_text} ({} bytes)", h.size));
+        if let Some(snip) = &h.snippet {
+            let trimmed: String = clean(&single_line(snip))
+                .chars()
+                .take(MAX_SNIPPET_CHARS)
+                .collect();
+            if !trimmed.is_empty() {
+                out.push(format!("  {trimmed}"));
+            }
+        }
+    }
+    join_lines(out)
+}
+
+/// Render confirmed byte-identical duplicate file groups.
+pub fn file_duplicates(report: &DuplicateReport) -> String {
+    if report.groups.is_empty() {
+        return "No duplicate files found.\n".to_string();
+    }
+    let total_files: usize = report.groups.iter().map(|g| g.files.len()).sum();
+    let mut out = vec![format!(
+        "Found {} ({total_files} files):",
+        count(
+            report.groups.len() as u64,
+            "duplicate group",
+            "duplicate groups"
+        )
+    )];
+    for g in &report.groups {
+        out.push(String::new());
+        out.push(format!("{} bytes ({} copies):", g.size, g.files.len()));
+        for p in &g.files {
+            out.push(format!("  {}", clean(&p.display().to_string())));
+        }
+    }
+    if report.skipped_unreadable > 0 {
+        out.push(String::new());
+        out.push(format!(
+            "Skipped {} unreadable or missing candidate files.",
+            report.skipped_unreadable
+        ));
+    }
     join_lines(out)
 }

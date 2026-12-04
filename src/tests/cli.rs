@@ -125,7 +125,7 @@ fn help_text_mentions_every_command_and_voice() {
     assert!(h.contains("cheerful"));
     assert!(h.contains("deadpan"));
     assert!(h.contains("never modifies your repositories"));
-    assert!(h.contains("Only `scan` writes"));
+    assert!(h.contains("Only `scan` and `index`"));
 }
 
 #[test]
