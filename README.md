@@ -23,11 +23,19 @@ index state, and only to ARES's own database (`ares service install` and
 
 Not implemented yet: a cloud AI backend. See the roadmap.
 
-## Build and run
+## Installation
 
-Requires a Rust toolchain (1.89 or newer), `git`, and a C compiler such as
-`gcc` (`sudo apt install build-essential`). SQLite is compiled from source as
-part of the build, so the first build takes about a minute.
+Build requirements: a Rust toolchain (`1.89` or newer), `git`, and a C compiler
+such as `gcc` (`sudo apt install build-essential`). SQLite is compiled from
+source via `rusqlite` with `bundled`, so the first build takes about a minute.
+
+Install `ares` into Cargo's bin directory (`~/.cargo/bin` by default):
+
+```bash
+cargo install --path .
+```
+
+Or build without installing:
 
 ```bash
 cargo build --release
@@ -37,6 +45,24 @@ cargo build --release
 
 ARES scans nothing until you name a folder, either on the command line or
 in the config file.
+
+Where ARES keeps configuration and data:
+
+- Config file: `$XDG_CONFIG_HOME/ares/config.toml`, or `~/.config/ares/config.toml`
+  when `XDG_CONFIG_HOME` is unset.
+- Database: `$XDG_DATA_HOME/ares/ares.db`, or `~/.local/share/ares/ares.db`
+  when `XDG_DATA_HOME` is unset. Created only on write commands such as `scan`,
+  `watch`, or `index`.
+- Optional systemd user service unit: `~/.config/systemd/user/ares.service`
+  (written only by `ares service install --yes`).
+
+Optional shell completions and manual page (printed to stdout only; ARES never
+writes them into your shell config or manpath):
+
+```bash
+ares completions bash   # or zsh, fish
+ares man | man -l -
+```
 
 ## Commands
 
@@ -57,6 +83,8 @@ in the config file.
 | `ares index [--root PATH]... [PATH]...` | Index files under configured or given roots into ARES's SQLite database. Skips `.git`, excluded directories, symlinks, and model weights; records metadata only for secret-like files; stores up to 64 KiB of text for allowlisted docs. |
 | `ares files search QUERY [--ext EXT] [--limit N]` | Search indexed filenames and allowlisted documentation excerpts using SQLite FTS5 (plus `LIKE` for paths). Never returns sensitive files. Read-only. |
 | `ares files duplicates [--min-size N]` | Find duplicate files by size, 64-bit FNV-1a pre-filter hash, and byte-for-byte confirmation on disk. Default minimum size 1 byte. Read-only. |
+| `ares completions bash \| zsh \| fish` | Print shell completions for `bash`, `zsh`, or `fish` generated from the CLI command specification. Prints to stdout only. |
+| `ares man` | Print the `ares(1)` manual page in roff format, generated from the same command specification as `--help`. |
 | `ares config` | Show the config file location and effective settings. |
 | `ares help`, `ares version` | Usage and version. |
 
