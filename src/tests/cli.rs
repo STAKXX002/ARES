@@ -465,3 +465,137 @@ fn recent_command_accepts_limit_and_rejects_bad_limits() {
     assert!(err("recent --limit nope").contains("--limit"));
     assert!(err("repos --limit 3").contains("unknown option"));
 }
+
+#[test]
+fn completions_and_man_parse_and_reject_bad_arguments() {
+    assert_eq!(cmd("completions bash"), Command::Completions(Shell::Bash));
+    assert_eq!(cmd("completions zsh"), Command::Completions(Shell::Zsh));
+    assert_eq!(cmd("completions fish"), Command::Completions(Shell::Fish));
+    assert_eq!(cmd("man"), Command::Man);
+
+    assert!(err("completions").contains("needs a shell name"));
+    assert!(err("completions pwsh").contains("unknown shell"));
+    assert!(err("completions bash extra").contains("single shell name"));
+    assert!(err("man extra").contains("'man' takes no arguments"));
+}
+
+#[test]
+fn man_page_and_completions_include_every_command_subcommand_and_flag() {
+    let man = man_page();
+    let help = help_text();
+    let bash = completions(Shell::Bash);
+    let zsh = completions(Shell::Zsh);
+    let fish = completions(Shell::Fish);
+
+    // Output stability across calls.
+    assert_eq!(man, man_page());
+    assert_eq!(help, help_text());
+    assert_eq!(bash, completions(Shell::Bash));
+    assert_eq!(zsh, completions(Shell::Zsh));
+    assert_eq!(fish, completions(Shell::Fish));
+
+    assert!(man.starts_with(".TH ARES 1 "));
+    assert!(man.contains(".SH NAME"));
+    assert!(man.contains(".SH SYNOPSIS"));
+    assert!(man.contains(".SH COMMANDS"));
+    assert!(bash.contains("complete -F _ares_complete ares"));
+    assert!(zsh.starts_with("#compdef ares\n"));
+    assert!(fish.contains("complete -c ares "));
+
+    let subcommands = [
+        "search",
+        "duplicates",
+        "print-unit",
+        "install",
+        "uninstall",
+        "bash",
+        "zsh",
+        "fish",
+    ];
+    let all_flags = [
+        "--config",
+        "--voice",
+        "-h",
+        "--help",
+        "-V",
+        "--version",
+        "--dirty",
+        "--root",
+        "--interval",
+        "--since",
+        "--days",
+        "--online",
+        "--all",
+        "--limit",
+        "--model",
+        "--dry-run",
+        "--alias",
+        "--show-rejected",
+        "--ext",
+        "--min-size",
+        "--yes",
+    ];
+
+    for c in COMMANDS {
+        assert!(help.contains(c), "help missing {c}");
+        assert!(man.contains(c), "man missing {c}");
+        assert!(bash.contains(c), "bash completions missing {c}");
+        assert!(zsh.contains(c), "zsh completions missing {c}");
+        assert!(fish.contains(c), "fish completions missing {c}");
+    }
+    for sub in subcommands {
+        assert!(man.contains(sub), "man missing subcommand {sub}");
+        assert!(bash.contains(sub), "bash missing subcommand {sub}");
+        assert!(zsh.contains(sub), "zsh missing subcommand {sub}");
+        assert!(fish.contains(sub), "fish missing subcommand {sub}");
+    }
+    for flag in all_flags {
+        assert!(man.contains(flag), "man missing flag {flag}");
+        if let Some(long) = flag.strip_prefix("--") {
+            assert!(bash.contains(flag), "bash missing flag {flag}");
+            assert!(zsh.contains(flag), "zsh missing flag {flag}");
+            assert!(
+                fish.contains(&format!("-l {long}")),
+                "fish missing flag -l {long}"
+            );
+        } else {
+            let short = flag.trim_start_matches('-');
+            assert!(bash.contains(flag), "bash missing {flag}");
+            assert!(zsh.contains(flag), "zsh missing {flag}");
+            assert!(fish.contains(&format!("-s {short}")), "fish missing {flag}");
+        }
+    }
+}
+
+#[test]
+fn completions_and_man_only_print_to_stdout_and_touch_nothing_on_disk() {
+    let t = crate::tests::util::TempDir::new();
+    let gh = crate::tests::util::FakeGh::new(&[]);
+    let env = crate::app::Env {
+        home: None,
+        xdg_config_home: Some(t.path().join("cfg").to_string_lossy().into_owned()),
+        xdg_data_home: Some(t.path().join("data").to_string_lossy().into_owned()),
+        cwd: t.path().to_path_buf(),
+        now_secs: 1_700_000_000,
+        gh_program: gh.program.clone(),
+        stdout_is_tty: false,
+    };
+
+    for cmd_args in [
+        &["completions", "bash"][..],
+        &["completions", "zsh"][..],
+        &["completions", "fish"][..],
+        &["man"][..],
+    ] {
+        let args: Vec<String> = cmd_args.iter().map(|s| s.to_string()).collect();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = crate::app::run(&args, &env, &mut out, &mut err);
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+        assert!(!out.is_empty());
+        assert!(err.is_empty());
+    }
+    assert!(!t.path().join("cfg").exists());
+    assert!(!t.path().join("data").exists());
+    assert!(gh.calls().is_empty());
+}
