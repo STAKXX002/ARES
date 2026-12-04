@@ -37,7 +37,7 @@ fn broken(name: &str) -> RepoReport {
 fn fresh_database_is_at_the_current_schema_version() {
     let s = Store::open_in_memory().unwrap();
     assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 1);
+    assert_eq!(SCHEMA_VERSION, 2);
 }
 
 #[test]

@@ -50,6 +50,59 @@ const MIGRATIONS: &[&str] = &[
 
     CREATE INDEX idx_snapshots_path ON repo_snapshots(path, scan_id);
     ",
+    // Version 2: file index catalog and FTS5 text excerpts.
+    "
+    CREATE TABLE file_scans (
+        id          INTEGER PRIMARY KEY,
+        started_at  INTEGER NOT NULL,
+        finished_at INTEGER,
+        root_count  INTEGER NOT NULL,
+        file_count  INTEGER NOT NULL
+    );
+
+    CREATE TABLE indexed_files (
+        id        INTEGER PRIMARY KEY,
+        root      TEXT    NOT NULL,
+        rel_path  TEXT    NOT NULL,
+        size      INTEGER NOT NULL,
+        mtime_ns  INTEGER NOT NULL,
+        ext       TEXT    NOT NULL,
+        hash      INTEGER,
+        sensitive INTEGER NOT NULL,
+        last_scan INTEGER NOT NULL REFERENCES file_scans(id),
+        UNIQUE (root, rel_path)
+    );
+
+    CREATE INDEX idx_files_size ON indexed_files(size) WHERE sensitive = 0;
+    CREATE INDEX idx_files_root_scan ON indexed_files(root, last_scan);
+
+    CREATE TABLE file_excerpts (
+        file_id INTEGER PRIMARY KEY REFERENCES indexed_files(id) ON DELETE CASCADE,
+        content TEXT NOT NULL
+    );
+
+    CREATE VIRTUAL TABLE file_excerpts_fts USING fts5(
+        content,
+        content='file_excerpts',
+        content_rowid='file_id',
+        tokenize='unicode61'
+    );
+
+    CREATE TRIGGER file_excerpts_ai AFTER INSERT ON file_excerpts BEGIN
+        INSERT INTO file_excerpts_fts(rowid, content) VALUES (new.file_id, new.content);
+    END;
+
+    CREATE TRIGGER file_excerpts_ad AFTER DELETE ON file_excerpts BEGIN
+        INSERT INTO file_excerpts_fts(file_excerpts_fts, rowid, content)
+        VALUES ('delete', old.file_id, old.content);
+    END;
+
+    CREATE TRIGGER file_excerpts_au AFTER UPDATE ON file_excerpts BEGIN
+        INSERT INTO file_excerpts_fts(file_excerpts_fts, rowid, content)
+        VALUES ('delete', old.file_id, old.content);
+        INSERT INTO file_excerpts_fts(rowid, content) VALUES (new.file_id, new.content);
+    END;
+    ",
 ];
 
 /// Newest schema version this build understands.
