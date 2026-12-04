@@ -32,6 +32,27 @@ pub enum Command {
     FilesSearch(SearchArgs),
     FilesDuplicates(DuplicatesArgs),
     Service(ServiceArgs),
+    Completions(Shell),
+    Man,
+}
+
+/// Supported shells for `ares completions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shell {
+    Bash,
+    Zsh,
+    Fish,
+}
+
+impl Shell {
+    pub fn from_name(s: &str) -> Option<Shell> {
+        match s {
+            "bash" => Some(Shell::Bash),
+            "zsh" => Some(Shell::Zsh),
+            "fish" => Some(Shell::Fish),
+            _ => None,
+        }
+    }
 }
 
 /// Subcommand of `ares service`.
@@ -158,9 +179,305 @@ pub const COMMANDS: &[&str] = &[
     "index",
     "files",
     "service",
+    "completions",
+    "man",
     "config",
     "help",
     "version",
+];
+
+#[derive(Clone, Copy)]
+struct FlagSpec {
+    flag: &'static str,
+    arg: Option<&'static str>,
+    description: &'static str,
+}
+
+#[derive(Clone, Copy)]
+struct SubcommandSpec {
+    name: &'static str,
+    flags: &'static [FlagSpec],
+    description: &'static str,
+}
+
+#[derive(Clone, Copy)]
+struct CommandSpec {
+    name: &'static str,
+    synopsis: &'static str,
+    summary: &'static str,
+    flags: &'static [FlagSpec],
+    subcommands: &'static [SubcommandSpec],
+}
+
+const F_DIRTY: FlagSpec = FlagSpec {
+    flag: "--dirty",
+    arg: None,
+    description: "Only list repositories with uncommitted changes (plus unreadable ones)",
+};
+const F_ROOT: FlagSpec = FlagSpec {
+    flag: "--root",
+    arg: Some("PATH"),
+    description: "Directory to scan instead of configured roots (repeatable)",
+};
+const F_INTERVAL: FlagSpec = FlagSpec {
+    flag: "--interval",
+    arg: Some("MINUTES"),
+    description: "Minutes between watch scan cycles (5 to 1440, default 30)",
+};
+const F_SINCE: FlagSpec = FlagSpec {
+    flag: "--since",
+    arg: Some("DAYS"),
+    description: "Compare the newest scan with the oldest scan within DAYS (1 to 3650)",
+};
+const F_DAYS_HISTORY: FlagSpec = FlagSpec {
+    flag: "--days",
+    arg: Some("N"),
+    description: "Look back N days (1 to 3650, default 30)",
+};
+const F_DAYS_STALE: FlagSpec = FlagSpec {
+    flag: "--days",
+    arg: Some("N"),
+    description: "Quiet threshold in days (1 to 3650, default 90)",
+};
+const F_ONLINE_GH: FlagSpec = FlagSpec {
+    flag: "--online",
+    arg: None,
+    description: "Query GitHub via your logged-in `gh` CLI",
+};
+const F_ALL: FlagSpec = FlagSpec {
+    flag: "--all",
+    arg: None,
+    description: "Include read notifications as well as unread ones",
+};
+const F_LIMIT_RECENT: FlagSpec = FlagSpec {
+    flag: "--limit",
+    arg: Some("N"),
+    description: "Maximum commits shown per repository (1 to 50, default 3)",
+};
+const F_MODEL: FlagSpec = FlagSpec {
+    flag: "--model",
+    arg: Some("NAME"),
+    description: "Ollama model to use instead of [ai] model in config",
+};
+const F_DRY_RUN: FlagSpec = FlagSpec {
+    flag: "--dry-run",
+    arg: None,
+    description: "Print the exact model payload and send nothing",
+};
+const F_ALIAS: FlagSpec = FlagSpec {
+    flag: "--alias",
+    arg: None,
+    description: "Replace repository names with R1, R2, ... in the payload",
+};
+const F_SHOW_REJECTED: FlagSpec = FlagSpec {
+    flag: "--show-rejected",
+    arg: None,
+    description: "Also print statements rejected by fact verification",
+};
+const F_EXT: FlagSpec = FlagSpec {
+    flag: "--ext",
+    arg: Some("EXT"),
+    description: "Filter search results to file extension EXT",
+};
+const F_LIMIT_SEARCH: FlagSpec = FlagSpec {
+    flag: "--limit",
+    arg: Some("N"),
+    description: "Maximum search hits returned (1 to 1000, default 50)",
+};
+const F_MIN_SIZE: FlagSpec = FlagSpec {
+    flag: "--min-size",
+    arg: Some("N"),
+    description: "Minimum file size in bytes for duplicate checks (default 1)",
+};
+const F_YES: FlagSpec = FlagSpec {
+    flag: "--yes",
+    arg: None,
+    description: "Confirm writing or removing the systemd user unit file",
+};
+
+const FILES_SUBCOMMANDS: &[SubcommandSpec] = &[
+    SubcommandSpec {
+        name: "search",
+        flags: &[F_EXT, F_LIMIT_SEARCH],
+        description: "Search indexed filenames and allowlisted documentation excerpts",
+    },
+    SubcommandSpec {
+        name: "duplicates",
+        flags: &[F_MIN_SIZE],
+        description: "Find byte-identical files from the local index",
+    },
+];
+
+const SERVICE_SUBCOMMANDS: &[SubcommandSpec] = &[
+    SubcommandSpec {
+        name: "print-unit",
+        flags: &[],
+        description: "Print the hardened systemd user service unit",
+    },
+    SubcommandSpec {
+        name: "install",
+        flags: &[F_YES],
+        description: "Write ~/.config/systemd/user/ares.service (requires --yes)",
+    },
+    SubcommandSpec {
+        name: "uninstall",
+        flags: &[F_YES],
+        description: "Remove ~/.config/systemd/user/ares.service (requires --yes)",
+    },
+];
+
+const COMPLETIONS_SUBCOMMANDS: &[SubcommandSpec] = &[
+    SubcommandSpec {
+        name: "bash",
+        flags: &[],
+        description: "Print Bash completion script",
+    },
+    SubcommandSpec {
+        name: "zsh",
+        flags: &[],
+        description: "Print Zsh completion script",
+    },
+    SubcommandSpec {
+        name: "fish",
+        flags: &[],
+        description: "Print Fish completion script",
+    },
+];
+
+const SPECS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "repos",
+        synopsis: "[--dirty] [--root PATH]... [PATH]...",
+        summary: "List git repositories and their state",
+        flags: &[F_DIRTY, F_ROOT],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "status",
+        synopsis: "[--root PATH]... [PATH]...",
+        summary: "Overview of which repositories need attention",
+        flags: &[F_ROOT],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "scan",
+        synopsis: "[--root PATH]... [PATH]...",
+        summary: "Like status, and also record the scan in ares's own database",
+        flags: &[F_ROOT],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "watch",
+        synopsis: "[--interval MINUTES] [--root PATH]... [PATH]...",
+        summary: "Loop taking periodic scan snapshots into ares's database",
+        flags: &[F_INTERVAL, F_ROOT],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "changes",
+        synopsis: "[--since DAYS]",
+        summary: "Compare recorded scans (last two, or oldest vs newest across DAYS)",
+        flags: &[F_SINCE],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "history",
+        synopsis: "[NAME] [--days N]",
+        summary: "Show dirty persistence, unpushed commits, and branch history (default 30 days)",
+        flags: &[F_DAYS_HISTORY],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "github",
+        synopsis: "[--online] [--root PATH]... [PATH]...",
+        summary: "Show which repositories are on GitHub. Offline by default (local git only); --online adds pull requests, issues, and CI status through your `gh` login",
+        flags: &[F_ONLINE_GH, F_ROOT],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "notifications",
+        synopsis: "[--all]",
+        summary: "Show GitHub notifications grouped by repository (online via `gh`; read-only)",
+        flags: &[F_ALL],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "stale",
+        synopsis: "[--days N] [--root PATH]... [PATH]...",
+        summary: "List repositories with no commit in N days (default 90)",
+        flags: &[F_DAYS_STALE, F_ROOT],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "recent",
+        synopsis: "[--limit N] [--root PATH]... [PATH]...",
+        summary: "List the newest N commits across local branches (default 3)",
+        flags: &[F_LIMIT_RECENT, F_ROOT],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "ask",
+        synopsis: "[QUESTION] [--model NAME] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...",
+        summary: "Ask a model on this machine (Ollama) about your projects. Only measured facts are sent, and answers are checked against them. --dry-run prints exactly what the model would be sent, and sends nothing. --show-rejected also prints the statements that failed the checks",
+        flags: &[F_MODEL, F_DRY_RUN, F_ONLINE_GH, F_ALIAS, F_SHOW_REJECTED, F_ROOT],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "index",
+        synopsis: "[--root PATH]... [PATH]...",
+        summary: "Index files under configured roots into ares's database",
+        flags: &[F_ROOT],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "files",
+        synopsis: "search QUERY [--ext EXT] [--limit N] | duplicates [--min-size N]",
+        summary: "Search indexed filenames/docs or find byte-identical duplicate files",
+        flags: &[],
+        subcommands: FILES_SUBCOMMANDS,
+    },
+    CommandSpec {
+        name: "service",
+        synopsis: "print-unit | install [--yes] | uninstall [--yes]",
+        summary: "Print, install, or remove the systemd user service unit",
+        flags: &[],
+        subcommands: SERVICE_SUBCOMMANDS,
+    },
+    CommandSpec {
+        name: "completions",
+        synopsis: "bash | zsh | fish",
+        summary: "Print a shell completion script to stdout (never installs anything)",
+        flags: &[],
+        subcommands: COMPLETIONS_SUBCOMMANDS,
+    },
+    CommandSpec {
+        name: "man",
+        synopsis: "",
+        summary: "Print the ares(1) manual page in roff format",
+        flags: &[],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "config",
+        synopsis: "",
+        summary: "Show the config file location and effective settings",
+        flags: &[],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "help",
+        synopsis: "",
+        summary: "Show this help",
+        flags: &[],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "version",
+        synopsis: "",
+        summary: "Show the version",
+        flags: &[],
+        subcommands: &[],
+    },
 ];
 
 /// Take the value of `--name VALUE` or `--name=VALUE`.
@@ -265,6 +582,13 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
             "index" => Command::Index(parse_scan_args(&rest[1..], "index", Allowed::NONE)?),
             "files" => parse_files(&rest[1..])?,
             "service" => parse_service(&rest[1..])?,
+            "completions" => Command::Completions(parse_completions(&rest[1..])?),
+            "man" => {
+                if rest.len() > 1 {
+                    return Err(cli_err("'man' takes no arguments"));
+                }
+                Command::Man
+            }
             "github" => Command::Github(parse_scan_args(
                 &rest[1..],
                 "github",
@@ -398,6 +722,22 @@ fn parse_history(args: &[String]) -> Result<HistoryArgs, CliError> {
     Ok(HistoryArgs { name, days })
 }
 
+fn parse_completions(args: &[String]) -> Result<Shell, CliError> {
+    let Some(shell) = args.first() else {
+        return Err(cli_err(
+            "'completions' needs a shell name: 'bash', 'zsh', or 'fish'",
+        ));
+    };
+    if args.len() > 1 {
+        return Err(cli_err("'completions' takes a single shell name"));
+    }
+    Shell::from_name(shell).ok_or_else(|| {
+        cli_err(format!(
+            "unknown shell '{shell}'. Supported: bash, zsh, fish"
+        ))
+    })
+}
+
 fn parse_service(args: &[String]) -> Result<Command, CliError> {
     let Some(sub) = args.first() else {
         return Err(cli_err(
@@ -523,7 +863,7 @@ impl Allowed {
     };
 }
 
-/// Shared by `repos`, `status`, `scan`, and `github`.
+/// Shared by `repos`, `status`, `scan`, `watch`, `stale`, `recent`, `github`, and `index`.
 fn parse_scan_args(
     args: &[String],
     command: &str,
@@ -600,6 +940,23 @@ fn parse_scan_args(
 }
 
 pub fn help_text() -> String {
+    let mut cmds = String::new();
+    for spec in SPECS {
+        let usage = if spec.synopsis.is_empty() {
+            spec.name.to_string()
+        } else {
+            format!("{} {}", spec.name, spec.synopsis)
+        };
+        if usage.len() <= 14 {
+            cmds.push_str(&format!("    {usage:<14}  {}\n", spec.summary));
+        } else {
+            cmds.push_str(&format!(
+                "    {usage}\n                    {}\n",
+                spec.summary
+            ));
+        }
+    }
+
     format!(
         "ares {version}
 Autonomous Runtime and Environment Supervisor
@@ -608,48 +965,7 @@ USAGE:
     ares [OPTIONS] <COMMAND>
 
 COMMANDS:
-    repos [--dirty] [--root PATH]... [PATH]...
-                    List git repositories and their state
-    status [--root PATH]... [PATH]...
-                    Overview of which repositories need attention
-    scan [--root PATH]... [PATH]...
-                    Like status, and also record the scan in ares's own database
-    watch [--interval MINUTES] [--root PATH]... [PATH]...
-                    Loop taking periodic scan snapshots into ares's database
-    changes [--since DAYS]
-                    Compare recorded scans (last two, or across DAYS)
-    history [NAME] [--days N]
-                    Show dirty persistence, unpushed commits, and branch history (default 30 days)
-    ask [QUESTION] [--model NAME] [--dry-run] [--online] [--alias]
-        [--show-rejected] [--root PATH]...
-                    Ask a model on this machine (Ollama) about your projects.
-                    Only measured facts are sent, and answers are checked
-                    against them. --dry-run prints exactly what the model would
-                    be sent, and sends nothing. --show-rejected also prints the
-                    statements that failed the checks
-    stale [--days N] [--root PATH]... [PATH]...
-                    List repositories with no commit in N days (default 90)
-    recent [--limit N] [--root PATH]... [PATH]...
-                    List the newest N commits across local branches (default 3)
-    github [--online] [--root PATH]... [PATH]...
-                    Show which repositories are on GitHub. Offline by default
-                    (local git only); --online adds pull requests, issues,
-                    and CI status through your `gh` login
-    notifications [--all]
-                    Show GitHub notifications grouped by repository (online,
-                    through your `gh` login; never marks notifications read)
-    index [--root PATH]... [PATH]...
-                    Index files under configured roots into ares's database
-    files search QUERY [--ext EXT] [--limit N]
-                    Search indexed filenames and allowlisted documentation
-    files duplicates [--min-size N]
-                    Find byte-identical files from the local index
-    service print-unit | install [--yes] | uninstall [--yes]
-                    Print, install, or remove the systemd user service unit
-    config          Show the config file location and effective settings
-    help            Show this help
-    version         Show the version
-
+{cmds}
 OPTIONS:
     --config PATH   Use this config file instead of the default
     --voice NAME    Wording style for reports: {voices} (default: plain)
@@ -662,4 +978,352 @@ write only to ares's own database; `service` touches only ares.service with --ye
         version = env!("CARGO_PKG_VERSION"),
         voices = Voice::names()
     )
+}
+
+/// Generate shell completion script for `shell` from [`SPECS`]. Printing only.
+pub fn completions(shell: Shell) -> String {
+    let top_commands = SPECS.iter().map(|s| s.name).collect::<Vec<_>>().join(" ");
+    let global_flags = "--config --voice -h --help -V --version";
+    let voices = Voice::ALL
+        .iter()
+        .map(|v| v.name())
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    match shell {
+        Shell::Bash => render_bash_completions(&top_commands, global_flags, &voices),
+        Shell::Zsh => render_zsh_completions(&voices),
+        Shell::Fish => render_fish_completions(&top_commands),
+    }
+}
+
+fn join_flags(flags: &[FlagSpec]) -> String {
+    flags.iter().map(|f| f.flag).collect::<Vec<_>>().join(" ")
+}
+
+fn render_bash_completions(top_commands: &str, global_flags: &str, voices: &str) -> String {
+    let mut cases = String::new();
+    for spec in SPECS {
+        if !spec.subcommands.is_empty() {
+            let subs = spec
+                .subcommands
+                .iter()
+                .map(|s| s.name)
+                .collect::<Vec<_>>()
+                .join(" ");
+            cases.push_str(&format!(
+                "        {})\n            if [[ -z \"$sub\" ]]; then\n                COMPREPLY=( $(compgen -W \"{subs}\" -- \"$cur\") )\n                return 0\n            fi\n            case \"$sub\" in\n",
+                spec.name
+            ));
+            for sub in spec.subcommands {
+                let sf = join_flags(sub.flags);
+                cases.push_str(&format!(
+                    "                {}) COMPREPLY=( $(compgen -W \"{sf}\" -- \"$cur\") ) ;;\n",
+                    sub.name
+                ));
+            }
+            cases.push_str("            esac\n            return 0\n            ;;\n");
+        } else if !spec.flags.is_empty() {
+            let cf = join_flags(spec.flags);
+            cases.push_str(&format!(
+                "        {})\n            COMPREPLY=( $(compgen -W \"{cf}\" -- \"$cur\") )\n            return 0\n            ;;\n",
+                spec.name
+            ));
+        }
+    }
+
+    format!(
+        "# Bash completions for ares\n\
+_ares_complete() {{\n\
+    local cur prev cmd sub\n\
+    cur=\"${{COMP_WORDS[COMP_CWORD]}}\"\n\
+    prev=\"${{COMP_WORDS[COMP_CWORD-1]}}\"\n\
+    case \"$prev\" in\n\
+        --voice)\n\
+            COMPREPLY=( $(compgen -W \"{voices}\" -- \"$cur\") )\n\
+            return 0\n\
+            ;;\n\
+        --config)\n\
+            COMPREPLY=( $(compgen -f -- \"$cur\") )\n\
+            return 0\n\
+            ;;\n\
+        --root)\n\
+            COMPREPLY=( $(compgen -d -- \"$cur\") )\n\
+            return 0\n\
+            ;;\n\
+    esac\n\
+\n\
+    local i=1\n\
+    while [[ $i -lt $COMP_CWORD ]]; do\n\
+        local w=\"${{COMP_WORDS[$i]}}\"\n\
+        case \"$w\" in\n\
+            --config|--voice)\n\
+                i=$((i + 2))\n\
+                continue\n\
+                ;;\n\
+            --config=*|--voice=*|-h|--help|-V|--version)\n\
+                ;;\n\
+            -*)\n\
+                ;;\n\
+            *)\n\
+                if [[ -z \"$cmd\" ]]; then\n\
+                    cmd=\"$w\"\n\
+                elif [[ -z \"$sub\" ]]; then\n\
+                    sub=\"$w\"\n\
+                fi\n\
+                ;;\n\
+        esac\n\
+        i=$((i + 1))\n\
+    done\n\
+\n\
+    if [[ -z \"$cmd\" ]]; then\n\
+        COMPREPLY=( $(compgen -W \"{top_commands} {global_flags}\" -- \"$cur\") )\n\
+        return 0\n\
+    fi\n\
+\n\
+    case \"$cmd\" in\n\
+{cases}\
+    esac\n\
+}}\n\
+complete -F _ares_complete ares\n"
+    )
+}
+
+fn render_zsh_completions(voices: &str) -> String {
+    let mut cmd_list = String::new();
+    let mut sub_cases = String::new();
+    for spec in SPECS {
+        let escaped_summary = spec.summary.replace('\'', "'\\''");
+        cmd_list.push_str(&format!("        '{}:{}'\n", spec.name, escaped_summary));
+        if !spec.subcommands.is_empty() {
+            sub_cases.push_str(&format!("        ({})\n", spec.name));
+            sub_cases.push_str("            local -a subcmds=(\n");
+            for sub in spec.subcommands {
+                let desc = sub.description.replace('\'', "'\\''");
+                sub_cases.push_str(&format!("                '{}:{}'\n", sub.name, desc));
+            }
+            sub_cases.push_str("            )\n");
+            sub_cases.push_str("            if (( CURRENT == 2 )); then\n");
+            sub_cases.push_str("                _describe -t subcommands 'subcommand' subcmds\n");
+            sub_cases.push_str("            else\n");
+            sub_cases.push_str("                case $words[2] in\n");
+            for sub in spec.subcommands {
+                sub_cases.push_str(&format!("                    ({})\n", sub.name));
+                sub_cases.push_str("                        _arguments \\\n");
+                for f in sub.flags {
+                    let arg_part = f.arg.map(|a| format!(":{a}: ")).unwrap_or_default();
+                    let desc = f.description.replace('\'', "'\\''");
+                    sub_cases.push_str(&format!(
+                        "                            '{}[{}]{}' \\\n",
+                        f.flag, desc, arg_part
+                    ));
+                }
+                sub_cases.push_str("                        ;;\n");
+            }
+            sub_cases.push_str("                esac\n");
+            sub_cases.push_str("            fi\n            ;;\n");
+        } else if !spec.flags.is_empty() {
+            sub_cases.push_str(&format!(
+                "        ({})\n            _arguments \\\n",
+                spec.name
+            ));
+            for f in spec.flags {
+                let arg_part = match f.arg {
+                    Some("PATH") => ":path:_files -/",
+                    Some(a) => return_arg_placeholder(a),
+                    None => "",
+                };
+                let desc = f.description.replace('\'', "'\\''");
+                sub_cases.push_str(&format!(
+                    "                '{}[{}]{}' \\\n",
+                    f.flag, desc, arg_part
+                ));
+            }
+            sub_cases.push_str("            ;;\n");
+        }
+    }
+
+    format!(
+        "#compdef ares\n\n\
+_ares() {{\n\
+    local -a commands=(\n\
+{cmd_list}\
+    )\n\
+    _arguments -C \\\n\
+        '--config[Use this config file instead of the default]:path:_files' \\\n\
+        '--voice[Wording style for reports]:voice:({voices})' \\\n\
+        '(-h --help)'{{-h,--help}}'[Show this help]' \\\n\
+        '(-V --version)'{{-V,--version}}'[Show the version]' \\\n\
+        '1:command:->cmd' \\\n\
+        '*::arg:->args'\n\
+\n\
+    case $state in\n\
+        (cmd)\n\
+            _describe -t commands 'ares command' commands\n\
+            ;;\n\
+        (args)\n\
+            case $words[1] in\n\
+{sub_cases}\
+            esac\n\
+            ;;\n\
+    esac\n\
+}}\n\
+\n\
+_ares \"$@\"\n"
+    )
+}
+
+fn return_arg_placeholder(arg: &str) -> &'static str {
+    match arg {
+        "MINUTES" => ":minutes: ",
+        "DAYS" => ":days: ",
+        "N" => ":number: ",
+        "NAME" => ":model: ",
+        "EXT" => ":ext: ",
+        _ => ":value: ",
+    }
+}
+
+fn render_fish_completions(top_commands: &str) -> String {
+    let mut out = format!(
+        "# Fish completions for ares\n\
+complete -c ares -l config -d 'Use this config file instead of the default' -r -F\n\
+complete -c ares -l voice -d 'Wording style for reports' -r -a '{}'\n\
+complete -c ares -s h -l help -d 'Show this help'\n\
+complete -c ares -s V -l version -d 'Show the version'\n\n",
+        Voice::ALL
+            .iter()
+            .map(|v| v.name())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+
+    for spec in SPECS {
+        let desc = spec.summary.replace('\'', "\\'");
+        out.push_str(&format!(
+            "complete -c ares -f -n 'not __fish_seen_subcommand_from {top_commands}' -a '{}' -d '{desc}'\n",
+            spec.name
+        ));
+        for sub in spec.subcommands {
+            let sdesc = sub.description.replace('\'', "\\'");
+            let all_subs = spec
+                .subcommands
+                .iter()
+                .map(|s| s.name)
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push_str(&format!(
+                "complete -c ares -f -n '__fish_seen_subcommand_from {}; and not __fish_seen_subcommand_from {all_subs}' -a '{}' -d '{sdesc}'\n",
+                spec.name, sub.name
+            ));
+            for f in sub.flags {
+                let lname = f.flag.trim_start_matches('-');
+                let fdesc = f.description.replace('\'', "\\'");
+                let req = if f.arg.is_some() { " -r" } else { "" };
+                out.push_str(&format!(
+                    "complete -c ares -n '__fish_seen_subcommand_from {}; and __fish_seen_subcommand_from {}' -l {lname}{req} -d '{fdesc}'\n",
+                    spec.name, sub.name
+                ));
+            }
+        }
+        for f in spec.flags {
+            let lname = f.flag.trim_start_matches('-');
+            let fdesc = f.description.replace('\'', "\\'");
+            let req = match f.arg {
+                Some("PATH") => " -r -a '(__fish_complete_directories)'",
+                Some(_) => " -r",
+                None => "",
+            };
+            out.push_str(&format!(
+                "complete -c ares -n '__fish_seen_subcommand_from {}' -l {lname}{req} -d '{fdesc}'\n",
+                spec.name
+            ));
+        }
+    }
+    out
+}
+
+/// Generate the `ares(1)` manual page in roff format from [`SPECS`].
+pub fn man_page() -> String {
+    let mut out = format!(
+        ".TH ARES 1 \"\" \"ares {}\" \"User Commands\"\n\
+.SH NAME\n\
+ares \\- Autonomous Runtime and Environment Supervisor\n\
+.SH SYNOPSIS\n\
+.B ares\n\
+[\\fIOPTIONS\\fR] <\\fICOMMAND\\fR> [\\fIARGS\\fR]\n\
+.SH DESCRIPTION\n\
+ARES inspects local git repositories, stores deterministic scan history and\n\
+an optional file index in its own SQLite database, queries GitHub through your\n\
+existing \\fBgh\\fR login only when asked, and optionally summarizes measured\n\
+facts through a local Ollama model.\n\
+.SH GLOBAL OPTIONS\n\
+.TP\n\
+.B --config PATH\n\
+Use this config file instead of the default ($XDG_CONFIG_HOME/ares/config.toml\n\
+or ~/.config/ares/config.toml).\n\
+.TP\n\
+.B --voice NAME\n\
+Wording style for reports: {} (default: plain).\n\
+.TP\n\
+.B -h, --help\n\
+Show command help and exit.\n\
+.TP\n\
+.B -V, --version\n\
+Show the version and exit.\n\
+.SH COMMANDS\n",
+        env!("CARGO_PKG_VERSION"),
+        Voice::names()
+    );
+
+    for spec in SPECS {
+        let synopsis = if spec.synopsis.is_empty() {
+            spec.name.to_string()
+        } else {
+            format!("{} {}", spec.name, spec.synopsis)
+        };
+        out.push_str(&format!(".TP\n.B ares {synopsis}\n{}\n", spec.summary));
+        for f in spec.flags {
+            let arg = f.arg.map(|a| format!(" {a}")).unwrap_or_default();
+            out.push_str(&format!(
+                ".RS\n.TP\n.B {}{arg}\n{}\n.RE\n",
+                f.flag, f.description
+            ));
+        }
+        for sub in spec.subcommands {
+            out.push_str(&format!(
+                ".RS\n.TP\n.B {} {}\n{}\n",
+                spec.name, sub.name, sub.description
+            ));
+            for f in sub.flags {
+                let arg = f.arg.map(|a| format!(" {a}")).unwrap_or_default();
+                out.push_str(&format!(".TP\n.B {}{arg}\n{}\n", f.flag, f.description));
+            }
+            out.push_str(".RE\n");
+        }
+    }
+
+    out.push_str(
+        ".SH FILES\n\
+.TP\n\
+.I ~/.config/ares/config.toml\n\
+Default configuration file ($XDG_CONFIG_HOME/ares/config.toml when set).\n\
+.TP\n\
+.I ~/.local/share/ares/ares.db\n\
+ARES SQLite database ($XDG_DATA_HOME/ares/ares.db when set).\n\
+.TP\n\
+.I ~/.config/systemd/user/ares.service\n\
+Systemd user unit managed only by explicit \\fBares service install --yes\\fR or \\fBuninstall --yes\\fR.\n\
+.SH EXIT STATUS\n\
+.TP\n\
+.B 0\n\
+Success.\n\
+.TP\n\
+.B 1\n\
+Runtime or configuration error.\n\
+.TP\n\
+.B 2\n\
+Usage or confirmation error.\n",
+    );
+    out
 }

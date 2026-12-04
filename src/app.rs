@@ -99,6 +99,14 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::FilesSearch(s) => cmd_files_search(&inv.global, &s, env, out, err),
         Command::FilesDuplicates(d) => cmd_files_duplicates(&inv.global, &d, env, out, err),
         Command::Service(s) => cmd_service(&inv.global, &s, env, out, err),
+        Command::Completions(shell) => {
+            let _ = write!(out, "{}", cli::completions(shell));
+            0
+        }
+        Command::Man => {
+            let _ = write!(out, "{}", cli::man_page());
+            0
+        }
     }
 }
 
