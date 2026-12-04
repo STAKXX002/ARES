@@ -7,7 +7,9 @@ use crate::ai::ask as ai_ask;
 use crate::ai::ollama::{Ollama, Settings as OllamaSettings};
 use crate::ai::payload;
 use crate::changes;
-use crate::cli::{self, AskArgs, Command, DuplicatesArgs, Global, ReposArgs, SearchArgs};
+use crate::cli::{
+    self, AskArgs, Command, DuplicatesArgs, Global, NotificationsArgs, ReposArgs, SearchArgs,
+};
 use crate::config::{self, Config};
 use crate::discovery;
 use crate::facts;
@@ -83,6 +85,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::Scan(r) => cmd_scan(&inv.global, &r, env, out, err),
         Command::Changes => cmd_changes(&inv.global, env, out, err),
         Command::Github(r) => cmd_github(&inv.global, &r, env, out, err),
+        Command::Notifications(n) => cmd_notifications(&inv.global, &n, env, out, err),
         Command::Stale(r) => cmd_stale(&inv.global, &r, env, out, err),
         Command::Recent(r) => cmd_recent(&inv.global, &r, env, out, err),
         Command::Ask(a) => cmd_ask(&inv.global, &a, env, out, err),
@@ -615,6 +618,41 @@ fn cmd_recent(
     0
 }
 
+fn cmd_notifications(
+    global: &Global,
+    args: &NotificationsArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    if let Err(e) = load_config(global, env) {
+        let _ = writeln!(err, "ares: {e}");
+        return 1;
+    }
+    match gh::notifications::fetch_notifications(&env.gh_program, args.all, GH_TIMEOUT) {
+        Ok(list) => {
+            let _ = write!(
+                out,
+                "{}",
+                render::notifications(&list, args.all, env.now_secs)
+            );
+            0
+        }
+        Err(e) => {
+            let clean_err: String = e
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            let _ = writeln!(
+                err,
+                "ares: {}",
+                clean_err.split_whitespace().collect::<Vec<_>>().join(" ")
+            );
+            1
+        }
+    }
+}
+
 fn cmd_ask(
     global: &Global,
     args: &AskArgs,
@@ -686,9 +724,23 @@ fn cmd_ask(
         None
     };
 
+    let unread_notifications = if args.online {
+        gh::notifications::fetch_notifications(&env.gh_program, false, GH_TIMEOUT)
+            .ok()
+            .map(|l| l.items.iter().filter(|n| n.unread).count())
+    } else {
+        None
+    };
+
     let github = started.elapsed() - scanned;
 
-    let facts = facts::build_with(&reports, &stale_report, online.as_deref(), Some(&origins));
+    let facts = facts::build_all(
+        &reports,
+        &stale_report,
+        online.as_deref(),
+        Some(&origins),
+        unread_notifications,
+    );
     let opts = payload::Options { alias: args.alias };
     let payload = payload::build(args.question.as_deref().unwrap_or(""), &facts, &opts);
 

@@ -52,6 +52,8 @@ pub enum Query<'a> {
         base: &'a str,
         head: &'a str,
     },
+    /// `GET notifications?per_page=50` (or `all=true&per_page=50`).
+    Notifications { all: bool },
 }
 
 #[derive(Debug)]
@@ -147,6 +149,10 @@ impl Query<'_> {
                     base,
                     head
                 ))
+            }
+            Query::Notifications { all: false } => Ok("notifications?per_page=50".to_string()),
+            Query::Notifications { all: true } => {
+                Ok("notifications?all=true&per_page=50".to_string())
             }
         }
     }

@@ -5,6 +5,7 @@
 
 pub mod activity;
 pub mod fetch;
+pub mod notifications;
 pub mod runner;
 
 #[cfg(test)]

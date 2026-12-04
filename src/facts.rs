@@ -39,6 +39,7 @@ pub enum Kind {
     FailingCi,
     OpenPrs,
     OpenIssues,
+    UnreadNotifications,
     GitHubUnavailable,
     Quiet,
     NoCommits,
@@ -59,6 +60,7 @@ impl Kind {
             Kind::FailingCi => "failing_ci",
             Kind::OpenPrs => "open_prs",
             Kind::OpenIssues => "open_issues",
+            Kind::UnreadNotifications => "unread_notifications",
             Kind::GitHubUnavailable => "github_unavailable",
             Kind::Quiet => "quiet",
             Kind::NoCommits => "no_commits",
@@ -300,11 +302,24 @@ pub fn build(
 /// GitHub activity (pull requests, issues, CI, new commits) are left out,
 /// because those describe the other account's project, not your work. Its
 /// local state (uncommitted files, unpushed commits) is still reported.
+#[cfg(test)]
 pub fn build_with(
     reports: &[RepoReport],
     stale: &StaleReport,
     online: Option<&[Option<Result<Activity, String>>]>,
     origins: Option<&[Origin]>,
+) -> Facts {
+    build_all(reports, stale, online, origins, None)
+}
+
+/// Like [`build_with`], optionally including the count of unread GitHub
+/// notifications (a number only, never titles).
+pub fn build_all(
+    reports: &[RepoReport],
+    stale: &StaleReport,
+    online: Option<&[Option<Result<Activity, String>>]>,
+    origins: Option<&[Origin]>,
+    unread_notifications: Option<usize>,
 ) -> Facts {
     let other = |i: usize| origins.and_then(|o| o.get(i)).copied() == Some(Origin::Other);
     let names = unique_names(reports);
@@ -356,6 +371,17 @@ pub fn build_with(
                 ),
             ));
         }
+    }
+
+    if let Some(n) = unread_notifications.filter(|&n| n > 0) {
+        raw.push((
+            Kind::UnreadNotifications,
+            None,
+            format!(
+                "{} unread on GitHub.",
+                plural(n as u64, "notification is", "notifications are")
+            ),
+        ));
     }
 
     // Stable sort: by kind priority, then by repository, keeping insertion

@@ -20,6 +20,7 @@ pub enum Command {
     Scan(ReposArgs),
     Changes,
     Github(ReposArgs),
+    Notifications(NotificationsArgs),
     Stale(ReposArgs),
     Recent(ReposArgs),
     Ask(AskArgs),
@@ -40,6 +41,12 @@ pub struct SearchArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DuplicatesArgs {
     pub min_size: u64,
+}
+
+/// Arguments of `ares notifications`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NotificationsArgs {
+    pub all: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -102,8 +109,20 @@ fn cli_err(msg: impl Into<String>) -> CliError {
 }
 
 pub const COMMANDS: &[&str] = &[
-    "repos", "status", "scan", "changes", "github", "stale", "recent", "ask", "index", "files",
-    "config", "help", "version",
+    "repos",
+    "status",
+    "scan",
+    "changes",
+    "github",
+    "notifications",
+    "stale",
+    "recent",
+    "ask",
+    "index",
+    "files",
+    "config",
+    "help",
+    "version",
 ];
 
 /// Take the value of `--name VALUE` or `--name=VALUE`.
@@ -211,6 +230,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
                     ..Allowed::NONE
                 },
             )?),
+            "notifications" => Command::Notifications(parse_notifications(&rest[1..])?),
             other => {
                 return Err(cli_err(format!(
                     "unknown command '{}'. Available commands: {}",
@@ -262,6 +282,22 @@ fn parse_ask(args: &[String]) -> Result<AskArgs, CliError> {
 const DEFAULT_SEARCH_LIMIT: usize = 50;
 const MAX_SEARCH_LIMIT: usize = 1000;
 const DEFAULT_MIN_DUP_SIZE: u64 = 1;
+
+fn parse_notifications(args: &[String]) -> Result<NotificationsArgs, CliError> {
+    let mut out = NotificationsArgs::default();
+    for a in args {
+        if a == "--all" {
+            out.all = true;
+        } else if a.starts_with('-') && a.len() > 1 {
+            return Err(cli_err(format!("unknown option '{a}' for 'notifications'")));
+        } else {
+            return Err(cli_err(format!(
+                "unexpected argument '{a}' for 'notifications'"
+            )));
+        }
+    }
+    Ok(out)
+}
 
 fn parse_files(args: &[String]) -> Result<Command, CliError> {
     let Some(sub) = args.first() else {
@@ -444,6 +480,9 @@ COMMANDS:
                     Show which repositories are on GitHub. Offline by default
                     (local git only); --online adds pull requests, issues,
                     and CI status through your `gh` login
+    notifications [--all]
+                    Show GitHub notifications grouped by repository (online,
+                    through your `gh` login; never marks notifications read)
     index [--root PATH]... [PATH]...
                     Index files under configured roots into ares's database
     files search QUERY [--ext EXT] [--limit N]

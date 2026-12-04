@@ -7,6 +7,7 @@
 
 use crate::changes::{Change, Changes};
 use crate::gh::activity::{Activity, CiState, SyncState};
+use crate::gh::notifications::{Notification, NotificationList};
 use crate::index::{DuplicateReport, IndexReport};
 use crate::repo::{RecentReport, Remote, RemoteReport, RepoReport, RepoState};
 use crate::stale::StaleReport;
@@ -825,5 +826,77 @@ pub fn recent(reports: &[RecentReport], scan_errors: &[(PathBuf, String)], now: 
     }
 
     push_scan_warnings(&mut out, scan_errors);
+    join_lines(out)
+}
+
+/// Render GitHub notifications grouped by repository, counts first.
+pub fn notifications(list: &NotificationList, all: bool, now: u64) -> String {
+    if list.items.is_empty() {
+        return if all {
+            "No notifications.\n".to_string()
+        } else {
+            "No unread notifications.\n".to_string()
+        };
+    }
+
+    let mut by_repo: std::collections::BTreeMap<&str, Vec<&Notification>> =
+        std::collections::BTreeMap::new();
+    for item in &list.items {
+        by_repo.entry(item.repo.as_str()).or_default().push(item);
+    }
+
+    let mut groups: Vec<(&str, usize, Vec<&Notification>)> = by_repo
+        .into_iter()
+        .map(|(repo, mut items)| {
+            items.sort_by_key(|item| std::cmp::Reverse(item.updated_at));
+            let unread = items.iter().filter(|n| n.unread).count();
+            (repo, unread, items)
+        })
+        .collect();
+    groups.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| b.2.len().cmp(&a.2.len()))
+            .then_with(|| a.0.cmp(b.0))
+    });
+
+    let total = list.items.len();
+    let total_unread = list.items.iter().filter(|n| n.unread).count();
+    let suffix = if list.capped { "+" } else { "" };
+    let mut out = vec![format!(
+        "{total}{suffix} {} ({total_unread}{suffix} unread) across {}.",
+        if total == 1 {
+            "notification"
+        } else {
+            "notifications"
+        },
+        count(groups.len() as u64, "repository", "repositories")
+    )];
+
+    for (repo, unread, items) in groups {
+        out.push(String::new());
+        out.push(format!(
+            "{}  ({} total, {unread} unread)",
+            clean(&single_line(repo)),
+            items.len()
+        ));
+        for n in items {
+            let state = if n.unread { "unread" } else { "read" };
+            let when = n
+                .updated_at
+                .map(|t| timefmt::ago(now, t))
+                .unwrap_or_else(|| "unknown time".to_string());
+            let subj_type = clean(&single_line(&n.subject_type));
+            let reason = clean(&single_line(&n.reason));
+            let title = clean(&single_line(&n.title));
+            if title.is_empty() {
+                out.push(format!("  [{state}] {subj_type} ({reason}) {when}"));
+            } else {
+                out.push(format!(
+                    "  [{state}] {subj_type} ({reason}) {when}: {title}"
+                ));
+            }
+        }
+    }
+
     join_lines(out)
 }
