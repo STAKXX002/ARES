@@ -239,6 +239,11 @@ fn the_command_is_hardened() {
     // `None` inside `Some` means the variable is explicitly removed.
     assert_eq!(get("GH_DEBUG"), Some(None));
     assert_eq!(get("DEBUG"), Some(None));
+    assert_eq!(get("GH_HOST"), Some(None));
+    assert_eq!(get("GH_REPO"), Some(None));
+    assert_eq!(get("GH_ENTERPRISE_TOKEN"), Some(None));
+    assert_eq!(get("GITHUB_ENTERPRISE_TOKEN"), Some(None));
+    assert_eq!(get("GH_FORCE_TTY"), Some(None));
     let args: Vec<&OsStr> = cmd.get_args().collect();
     assert_eq!(args[0], OsStr::new("api"));
     assert_eq!(args.last().copied(), Some(OsStr::new("repos/o/n")));

@@ -167,9 +167,15 @@ pub(super) fn command(program: &Path, endpoint: &str) -> Command {
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("GH_SPINNER_DISABLED", "1")
         .env("NO_COLOR", "1")
-        // Debug logging could write credentials to the text we capture.
+        // Debug logging could write credentials to the text we capture; host,
+        // repo, and enterprise overrides must not redirect github.com requests.
         .env_remove("GH_DEBUG")
-        .env_remove("DEBUG");
+        .env_remove("DEBUG")
+        .env_remove("GH_HOST")
+        .env_remove("GH_REPO")
+        .env_remove("GH_ENTERPRISE_TOKEN")
+        .env_remove("GITHUB_ENTERPRISE_TOKEN")
+        .env_remove("GH_FORCE_TTY");
     cmd
 }
 
