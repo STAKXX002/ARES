@@ -17,10 +17,11 @@ own SQLite database, index files for local search and duplicate checks, and
 status on GitHub through your existing `gh` login. It can also answer
 questions about your projects through a model running on your own machine
 (Ollama), checking every answer against measured facts. Everything else
-works offline. Only `ares scan` and `ares index` write anything, and only
-to ARES's own database.
+works offline. Only `ares scan`, `ares watch`, and `ares index` write scan or
+index state, and only to ARES's own database (`ares service install` and
+`uninstall` touch only `~/.config/systemd/user/ares.service` with `--yes`).
 
-Not implemented yet: a cloud AI backend, background service mode. See the roadmap.
+Not implemented yet: a cloud AI backend. See the roadmap.
 
 ## Build and run
 
@@ -44,6 +45,8 @@ in the config file.
 | `ares repos [--dirty] [--root PATH]... [PATH]...` | List repositories and their state. `--dirty` shows only those with uncommitted changes (plus any that could not be read). |
 | `ares status [--root PATH]... [PATH]...` | Overview of which repositories need attention, grouped by reason: conflicted, uncommitted, unpushed, behind, unreadable. |
 | `ares scan [--root PATH]... [PATH]...` | Same report as `status`, and also records a snapshot in ARES's database. Reports how the previous recorded scan compares in size and age. |
+| `ares watch [--interval MINUTES] [--root PATH]... [PATH]...` | Background loop that records a scan snapshot every interval (default `30`, range `5` to `1440` minutes) into ARES's database. Offline and no LLM unless `[watch] online_every` is nonzero (runs `gh` lookups every Nth cycle). |
+| `ares service print-unit \| install [--yes] \| uninstall [--yes]` | Print a hardened systemd user unit (`print-unit`), or write/remove `~/.config/systemd/user/ares.service` (`install`/`uninstall`, refusing unless `--yes` is given after showing the path and contents). Never runs `systemctl` itself. |
 | `ares changes` | Compare the last two recorded scans: new and removed repositories, repos that became dirty or clean, unpushed commits that appeared or were pushed, branch switches, and repos that became unreadable. Read-only. |
 | `ares github [--online] [--root PATH]... [PATH]...` | Show which repositories have a github.com `origin`, as `owner/name`. By default this reads local git configuration only. With `--online` it also reports open pull requests, open issues, the latest CI run on the default branch, the last push, and whether GitHub has commits you have not fetched, using your `gh` login. |
 | `ares notifications [--all]` | List GitHub notifications through your `gh` login, grouped by repository with counts first (unread only by default, or read and unread with `--all`). Strictly `GET` and never marks notifications as read. Requires explicit invocation. |
@@ -97,6 +100,10 @@ exclude_dirs = [".pytest_cache", ".mypy_cache", ".tox", ".nox", ".next", ".nuxt"
 max_hash_bytes = 67108864     # 64 MiB max file size for duplicate hashing (0 to 1 GiB)
 max_files = 100000            # max files visited per `ares index` run (1 to 1000000)
 timeout_secs = 60             # time budget per `ares index` run (1 to 3600)
+
+[watch]
+interval_minutes = 30         # scan interval for `ares watch`, 5 to 1440
+online_every = 0              # 0 = offline only; N > 0 runs GitHub lookups every Nth cycle
 ```
 
 Unknown keys are errors, so typos are caught rather than ignored. The
@@ -383,12 +390,45 @@ including the config parser and argument parsing, is plain standard library.
 See [SECURITY.md](SECURITY.md) for the exact guarantees and which are
 enforced today.
 
+## Background service (systemd)
+
+To inspect the generated systemd user unit without modifying anything:
+
+```bash
+ares service print-unit
+```
+
+To install or remove `~/.config/systemd/user/ares.service`, pass `--yes` after
+reviewing the displayed path and contents:
+
+```bash
+ares service install --yes
+systemctl --user daemon-reload
+systemctl --user enable --now ares.service
+```
+
+The unit executes `ares watch` with `NoNewPrivileges=yes`,
+`ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths` limited to
+ARES's data directory (`$XDG_DATA_HOME/ares` or `~/.local/share/ares`),
+`PrivateTmp=yes`, `RestrictAddressFamilies=AF_UNIX` (adding `AF_INET AF_INET6`
+only when `[watch] online_every > 0`), `MemoryMax=100M`, `CPUQuota=20%`,
+`Nice=10`, and `IOSchedulingClass=idle`. Note that ARES's data directory must
+already exist (for example after one `ares scan`) for systemd to mount
+`ReadWritePaths`. To remove it later:
+
+```bash
+ares service uninstall --yes
+systemctl --user disable --now ares.service
+systemctl --user daemon-reload
+```
+
 ## Measuring resource use
 
 ```bash
 scripts/measure.sh 200        # 200 repos, default parallelism
 scripts/measure.sh 200 1      # same, one at a time
 scripts/measure-index.sh 50000
+scripts/measure-watch.sh 600 10
 ```
 
 `scripts/measure.sh` creates throwaway repositories, runs `ares repos`, and
@@ -407,6 +447,17 @@ temporary directory and measures idle, indexing, search, and duplicate checks:
 | `ares index` (incremental, no changes) | 0.34 s | 14,008 KB (~13.7 MB) |
 | `ares files search` | 0.01 s | 7,600 KB (~7.4 MB) |
 | `ares files duplicates` | 0.08 s | 10,604 KB (~10.4 MB) |
+
+`scripts/measure-watch.sh 600 10` runs `ares watch --interval 5` over
+10 minutes (`600.0 s`, 3 scan cycles over 5 throwaway repositories, 61 samples
+every 10 s):
+
+| Metric | Measured value |
+| --- | --- |
+| Median idle RSS (`VmRSS`) | 6,308 KB (~6.2 MB; range 6,288 to 6,416 KB) |
+| Peak RSS (`VmHWM`) | 6,416 KB (~6.3 MB) |
+| Total CPU time (user + sys + child `git`) | 0.060 s over 600.0 s (0.0100% avg) |
+| Database size | 57,344 bytes |
 
 ## Development
 
@@ -457,6 +508,8 @@ CI also builds and runs `cargo test` on the minimum supported Rust version
   - [x] Recognise clones of other accounts' projects (`[github] accounts`)
   - [ ] Optional Groq backend (off by default)
 - [ ] Phase 4: background service and incremental monitoring
+  - [x] Background loop (`ares watch`) and systemd user service (`ares service`)
+  - [ ] Incremental monitoring
 - [ ] Phase 5: advanced intelligence
 
 ## Known limitations

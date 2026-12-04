@@ -10,12 +10,15 @@ or is still only a design target.
    *Enforced today.* `repos`, `status`, `changes`, `recent`, `files search`,
    `files duplicates`, and `config` write nothing to user files. (If an
    older ARES database needs a schema upgrade, opening it applies that to
-   ARES's own database only.) `scan` and `index` write only to ARES's own
-   database (see below). Tests confirm that full runs of `repos`, `scan`,
-   and `index` leave user files and repositories byte-for-byte unchanged,
-   including the Git index, and that `repos`, `status`, `changes`,
-   `files search`, and `files duplicates` never create a database and
-   leave an existing database byte-for-byte unchanged.
+   ARES's own database only.) `scan`, `watch`, and `index` write only to
+   ARES's own database (see below). Tests confirm that full runs of `repos`,
+   `scan`, `watch`, and `index` leave user files and repositories
+   byte-for-byte unchanged, including the Git index, and that `repos`,
+   `status`, `changes`, `files search`, and `files duplicates` never create a
+   database and leave an existing database byte-for-byte unchanged. `service
+   install` and `service uninstall` write or remove only
+   `~/.config/systemd/user/ares.service` (never enabling or starting units)
+   and refuse unless `--yes` is explicitly passed.
 2. **No automatic mutation.** ARES never deletes, moves, renames,
    overwrites, commits, or pushes anything without explicit authorization.
    *Enforced today by absence:* no code path performs such an action.
@@ -156,7 +159,7 @@ the key read from the environment and never logged.
 
 ## The database
 
-`ares scan` and `ares index` store data in `$XDG_DATA_HOME/ares/ares.db`
+`ares scan`, `ares watch`, and `ares index` store data in `$XDG_DATA_HOME/ares/ares.db`
 (or `~/.local/share/ares/ares.db`). For repositories, it holds paths, Git
 state (branch, upstream, change counts), and any Git error text. For file
 indexing, it holds file metadata (`root`, relative path, size, mtime,
@@ -167,13 +170,43 @@ extension, optional 64-bit FNV-1a hash, and `sensitive` flag) and up to
 versioned, and a database written by a newer ARES is refused instead of
 modified. Only the newest 1000 repository scans are kept.
 
+## Background watch and systemd user service
+
+`ares watch` runs periodic scan cycles (every 5 to 1440 minutes, default 30)
+and writes only transactional scan snapshots to ARES's SQLite database. If the
+process is terminated or killed mid-cycle, uncommitted SQLite writes roll back
+cleanly on the next open. It never calls any AI model backend, and never
+touches the network unless `[watch] online_every` is set above zero (in which
+case it runs the read-only `gh` lookups on every Nth cycle only).
+
+`ares service print-unit`, `install`, and `uninstall` manage only
+`~/.config/systemd/user/ares.service` (or `$XDG_CONFIG_HOME/systemd/user/ares.service`).
+`install` and `uninstall` display the path and unit text first and refuse to
+modify disk without `--yes`. They never run `systemctl` themselves.
+
+When run under systemd, the generated user unit restricts what the service
+can do:
+
+- **Filesystem**: `ProtectSystem=strict`, `ProtectHome=read-only`, and
+  `PrivateTmp=yes`, with `ReadWritePaths` granting write access only to ARES's
+  data directory (`$XDG_DATA_HOME/ares` or `~/.local/share/ares`). User
+  repositories, home files, and system paths are read-only or inaccessible.
+- **Privileges**: `NoNewPrivileges=yes` prevents privilege escalation.
+- **Network**: `RestrictAddressFamilies=AF_UNIX` blocks IP sockets by default;
+  `AF_INET AF_INET6` are added only when `[watch] online_every > 0` is
+  configured when the unit is generated.
+- **Resources**: `MemoryMax=100M`, `CPUQuota=20%`, `Nice=10`, and
+  `IOSchedulingClass=idle` cap memory, CPU, and I/O priority.
+
 ## Other properties
 
 - Symlinks are never followed during discovery or file indexing (and file
-  opens during indexing and duplicate checks pass `O_NOFOLLOW`).
+  opens during indexing and duplicate checks pass `O_NOFOLLOW`), and `service`
+  unit operations check `symlink_metadata` and pass `O_NOFOLLOW`.
 - The network is used only when you explicitly invoke `ares notifications`,
-  `ares github --online`, or `ares ask --online` (through your own `gh`), and
-  for `ares ask`, which talks to Ollama on `127.0.0.1` only.
+  `ares github --online`, `ares ask --online`, or `ares watch` with
+  `[watch] online_every > 0` (through your own `gh`), and for `ares ask`,
+  which talks to Ollama on `127.0.0.1` only.
 - Three direct dependencies (`rusqlite` with bundled SQLite, `serde_json`,
   and `libc`) plus their transitive crates, pinned in `Cargo.lock`. Review
   lockfile changes like any other code.
