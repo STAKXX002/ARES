@@ -585,8 +585,8 @@ OPTIONS:
     -h, --help      Show this help
     -V, --version   Show the version
 
-ares never modifies your repositories or files. Only `scan` and `index`
-write, and only to ares's own database.
+ares never modifies your repositories or files. `scan`, `watch`, and `index`
+write only to ares's own database; `service` touches only ares.service with --yes.
 ",
         version = env!("CARGO_PKG_VERSION"),
         voices = Voice::names()
