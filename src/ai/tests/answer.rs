@@ -95,11 +95,11 @@ fn the_sample_facts_are_what_the_tests_assume() {
     );
     assert_eq!(
         f.find("F5").unwrap().predicate,
-        "has had no commit for 108 days."
+        "has been quiet for 108 days since its last commit."
     );
     assert_eq!(
         f.find("F6").unwrap().predicate,
-        "has had no commit for 200 days."
+        "has been quiet for 200 days since its last commit."
     );
 }
 

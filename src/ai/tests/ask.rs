@@ -104,7 +104,7 @@ fn the_sample_facts_are_what_the_tests_assume() {
     );
     assert_eq!(
         f.find("F5").unwrap().predicate,
-        "has had no commit for 108 days."
+        "has been quiet for 108 days since its last commit."
     );
 }
 
@@ -334,7 +334,7 @@ fn the_fallback_lists_every_fact_with_its_id_and_real_names() {
         "{text}"
     );
     assert!(
-        text.contains("  F6   STM32_NEST has had no commit for 200 days.\n"),
+        text.contains("  F6   STM32_NEST has been quiet for 200 days since its last commit.\n"),
         "{text}"
     );
     assert!(!text.contains("more"));

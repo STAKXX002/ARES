@@ -125,7 +125,7 @@ fn local_state_becomes_exact_sentences() {
             "x has 2 commits not yet pushed to its upstream.".to_string(),
             "x is 1 commit behind its upstream as of the last fetch.".to_string(),
             "x is on a detached HEAD.".to_string(),
-            "x has no commits yet.".to_string(),
+            "x is an empty repository with no commits yet.".to_string(),
         ]
     );
 }
@@ -163,7 +163,9 @@ fn quiet_repositories_come_from_the_stale_report_by_path() {
         ..StaleReport::default()
     };
     let f = build(&reports, &stale, None);
-    assert!(texts(&f).contains(&"old has had no commit for 120 days.".to_string()));
+    assert!(
+        texts(&f).contains(&"old has been quiet for 120 days since its last commit.".to_string())
+    );
     assert!(!texts(&f).iter().any(|t| t.starts_with("new ")));
 }
 
@@ -447,7 +449,7 @@ fn a_clone_gets_one_fact_and_none_of_the_upstreams_activity() {
         );
     }
     // Your own repository keeps all of its facts.
-    assert!(t.contains(&"mine has had no commit for 159 days.".to_string()));
+    assert!(t.contains(&"mine has been quiet for 159 days since its last commit.".to_string()));
     assert!(t.contains(&"mine has 31 pull requests open.".to_string()));
     assert!(t.contains(&"mine has 2 issues open.".to_string()));
     assert!(t.contains(&"mine has 2 new commits on GitHub that are not fetched yet.".to_string()));

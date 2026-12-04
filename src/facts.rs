@@ -216,7 +216,11 @@ fn local_facts(i: usize, r: &RepoReport, raw: &mut Vec<Raw>) {
         ));
     }
     if s.unborn {
-        raw.push((Kind::NoCommits, Some(i), "has no commits yet.".to_string()));
+        raw.push((
+            Kind::NoCommits,
+            Some(i),
+            "is an empty repository with no commits yet.".to_string(),
+        ));
     }
 }
 
@@ -347,7 +351,7 @@ pub fn build_with(
                 Kind::Quiet,
                 Some(i),
                 format!(
-                    "has had no commit for {}.",
+                    "has been quiet for {} since its last commit.",
                     plural(item.age_days, "day", "days")
                 ),
             ));

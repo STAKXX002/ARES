@@ -1247,8 +1247,8 @@ fn a_dry_run_prints_the_default_question_and_real_facts() {
     for want in [
         "3 repositories were scanned.",
         "old has 1 file uncommitted (0 staged, 0 unstaged, 1 untracked).",
-        "old has had no commit for 277 days.",
-        "empty has no commits yet.",
+        "old has been quiet for 277 days since its last commit.",
+        "empty is an empty repository with no commits yet.",
     ] {
         assert!(
             texts.contains(&want.to_string()),
@@ -1471,10 +1471,13 @@ fn ask_prints_verified_statements_with_citations_and_the_note() {
         &s,
         "old has 1 file uncommitted (0 staged, 0 unstaged, 1 untracked).",
     );
-    let quiet = fact_id(&s, "old has had no commit for 277 days.");
+    let quiet = fact_id(&s, "old has been quiet for 277 days since its last commit.");
     let srv = FakeHttp::serve(vec![generate(&reply_json(&[
         ("old has 1 file uncommitted.", &[dirty.as_str()]),
-        ("old has had no commit for 277 days.", &[quiet.as_str()]),
+        (
+            "old has been quiet for 277 days since its last commit.",
+            &[quiet.as_str()],
+        ),
     ]))]);
     s.write_config(&format!(
         "[ai]\nmodel = \"qwen2.5:1.5b\"\nollama_port = {}\ntimeout_secs = 5\n",
@@ -1492,7 +1495,7 @@ fn ask_prints_verified_statements_with_citations_and_the_note() {
     );
     assert!(
         out.contains(&format!(
-            "- old has had no commit for 277 days. [{quiet}]\n"
+            "- old has been quiet for 277 days since its last commit. [{quiet}]\n"
         )),
         "{out}"
     );
@@ -1551,7 +1554,7 @@ fn the_model_flag_overrides_the_config_and_works_without_one() {
 fn the_answer_names_the_model_that_was_used() {
     let probe = FakeHttp::serve(vec![]);
     let s = ai_sandbox(&probe);
-    let quiet = fact_id(&s, "old has had no commit for 277 days.");
+    let quiet = fact_id(&s, "old has been quiet for 277 days since its last commit.");
     let srv = FakeHttp::serve(vec![generate(&reply_json(&[(
         "old is quiet for 277 days.",
         &[quiet.as_str()],
@@ -1634,8 +1637,8 @@ fn a_garbage_reply_falls_back_to_the_measured_facts() {
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0);
     assert!(out.starts_with("Measured facts:\n"), "{out}");
-    assert!(out.contains("old has had no commit for 277 days.\n"));
-    assert!(out.contains("empty has no commits yet.\n"));
+    assert!(out.contains("old has been quiet for 277 days since its last commit.\n"));
+    assert!(out.contains("empty is an empty repository with no commits yet.\n"));
     assert!(!out.contains("Answered by"));
     assert!(
         err.contains("the model's answer could not be used: the reply contains no JSON object."),
@@ -2123,7 +2126,7 @@ fn stream_reply(text: &str, size: usize, done_reason: &str) -> Behavior {
 fn streaming_setup(reply: &str, done_reason: &str) -> (Sandbox, String, FakeHttp) {
     let probe = FakeHttp::serve(vec![]);
     let s = ai_sandbox(&probe);
-    let id = fact_id(&s, "old has had no commit for 277 days.");
+    let id = fact_id(&s, "old has been quiet for 277 days since its last commit.");
     let reply = reply.replace("{ID}", &id);
     let srv = FakeHttp::serve(vec![stream_reply(&reply, 11, done_reason)]);
     s.write_config(&format!(
@@ -2133,8 +2136,7 @@ fn streaming_setup(reply: &str, done_reason: &str) -> (Sandbox, String, FakeHttp
     (s, id, srv)
 }
 
-const ONE_GOOD: &str =
-    r#"{"statements":[{"text":"old has had no commit for 277 days.","cites":["{ID}"]}]}"#;
+const ONE_GOOD: &str = r#"{"statements":[{"text":"old has been quiet for 277 days since its last commit.","cites":["{ID}"]}]}"#;
 
 #[test]
 fn a_streamed_answer_prints_exactly_what_a_whole_answer_would() {
@@ -2143,18 +2145,20 @@ fn a_streamed_answer_prints_exactly_what_a_whole_answer_would() {
     assert_eq!(c, 0, "{err}");
     assert_eq!(
         out,
-        format!("- old has had no commit for 277 days. [{id}]\n\nAnswered by qwen2.5:1.5b through Ollama on this machine; statements are checked against measured facts, this is a summary not advice.\n")
+        format!("- old has been quiet for 277 days since its last commit. [{id}]\n\nAnswered by qwen2.5:1.5b through Ollama on this machine; statements are checked against measured facts, this is a summary not advice.\n")
     );
 }
 
 #[test]
 fn a_cut_off_answer_shows_its_finished_statements_and_says_so() {
-    let cut = r#"{"statements":[{"text":"old has had no commit for 277 days.","cites":["{ID}"]},{"text":"recent has"#;
+    let cut = r#"{"statements":[{"text":"old has been quiet for 277 days since its last commit.","cites":["{ID}"]},{"text":"recent has"#;
     let (s, id, _srv) = streaming_setup(cut, "length");
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0, "{err}");
     assert!(
-        out.starts_with(&format!("- old has had no commit for 277 days. [{id}]\n")),
+        out.starts_with(&format!(
+            "- old has been quiet for 277 days since its last commit. [{id}]\n"
+        )),
         "{out}"
     );
     assert!(out.contains("Answered by qwen2.5:1.5b"));
