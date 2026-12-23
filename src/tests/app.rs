@@ -846,7 +846,7 @@ fn online_is_rejected_by_other_commands() {
 fn a_missing_gh_is_explained_once_and_the_listing_still_works() {
     let (s, _) = online_sandbox();
     let (c, out, _) = go(&["github", "--online", &code_arg(&s)], &s.env());
-    assert_eq!(c, 0);
+    assert_eq!(c, 1);
     assert_eq!(out.matches("is it installed").count(), 1, "{out}");
     assert!(out.contains("GitHub could not be queried:"));
     assert!(out.contains("a  o/a"));
@@ -861,7 +861,7 @@ fn a_gh_that_is_not_logged_in_is_explained_once() {
         "To get started with GitHub CLI, please run:  gh auth login",
     )]);
     let (c, out, _) = go(&["github", "--online", &code_arg(&s)], &with_gh(&s, &gh));
-    assert_eq!(c, 0);
+    assert_eq!(c, 1);
     assert!(out.contains("GitHub could not be queried: To get started with GitHub CLI, please run: gh auth login"), "{out}");
     assert_eq!(
         gh.calls().len(),
@@ -881,7 +881,7 @@ fn credentials_in_gh_error_output_are_redacted_end_to_end() {
         ),
     )]);
     let (c, out, err) = go(&["github", "--online", &code_arg(&s)], &with_gh(&s, &gh));
-    assert_eq!(c, 0);
+    assert_eq!(c, 1);
     assert!(!out.contains(SECRET) && !err.contains(SECRET), "{out}{err}");
     assert!(!out.contains("abcdefghijklmnop"), "{out}");
 }

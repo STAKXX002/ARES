@@ -769,7 +769,19 @@ fn cmd_github(
         "{}",
         render::github_online(&reports, &online, &p.found.errors, env.now_secs)
     );
-    0
+    let mut attempted = 0usize;
+    let mut failed = 0usize;
+    for res in online.iter().flatten() {
+        attempted += 1;
+        if res.is_err() {
+            failed += 1;
+        }
+    }
+    if attempted > 0 && failed == attempted {
+        1
+    } else {
+        0
+    }
 }
 
 fn cmd_stale(
