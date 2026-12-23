@@ -12,8 +12,9 @@ use super::{
 use crate::ai::ollama::valid_model_name;
 use std::error::Error;
 use std::fmt;
-use std::fs::File;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 const MAX_CONFIG_BYTES: usize = 1024 * 1024;
@@ -197,7 +198,33 @@ impl Config {
     /// Load config from a file. A missing file is not an error: it yields
     /// the defaults. Any other problem is reported with the file path.
     pub fn load(path: &Path, home: Option<&Path>) -> Result<Config, ConfigError> {
-        let file = match File::open(path) {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
+            Err(e) => {
+                return Err(ConfigError {
+                    line: None,
+                    message: format!("cannot read {}: {}", path.display(), e),
+                })
+            }
+        };
+        if meta.file_type().is_symlink() {
+            return Err(ConfigError {
+                line: None,
+                message: format!("{}: refusing to follow symlink config file", path.display()),
+            });
+        }
+        if !meta.file_type().is_file() {
+            return Err(ConfigError {
+                line: None,
+                message: format!("cannot read {}: not a regular file", path.display()),
+            });
+        }
+        let file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+        {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
             Err(e) => {

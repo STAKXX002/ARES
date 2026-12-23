@@ -431,3 +431,14 @@ fn oversized_config_file_is_rejected() {
     let err = Config::load(&cfg, None).unwrap_err();
     assert!(err.message.contains("too large"), "{err}");
 }
+
+#[test]
+fn symlink_config_file_is_rejected() {
+    let t = TempDir::new();
+    let real = t.path().join("real.toml");
+    fs::write(&real, "[stale]\ndays = 10\n").unwrap();
+    let link = t.path().join("link.toml");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let err = Config::load(&link, None).unwrap_err();
+    assert!(err.message.contains("symlink"), "{err}");
+}

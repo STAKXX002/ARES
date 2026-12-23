@@ -550,7 +550,12 @@ fn man_page_and_completions_include_every_command_subcommand_and_flag() {
         assert!(fish.contains(sub), "fish missing subcommand {sub}");
     }
     for flag in all_flags {
-        assert!(man.contains(flag), "man missing flag {flag}");
+        let escaped = if flag.starts_with("--") {
+            flag.replace("--", "\\-\\-")
+        } else {
+            flag.replace('-', "\\-")
+        };
+        assert!(man.contains(&escaped), "man missing escaped flag {flag}");
         if let Some(long) = flag.strip_prefix("--") {
             assert!(bash.contains(flag), "bash missing flag {flag}");
             assert!(zsh.contains(flag), "zsh missing flag {flag}");

@@ -1259,17 +1259,17 @@ existing \\fBgh\\fR login only when asked, and optionally summarizes measured\n\
 facts through a local Ollama model.\n\
 .SH GLOBAL OPTIONS\n\
 .TP\n\
-.B --config PATH\n\
+.B \\-\\-config PATH\n\
 Use this config file instead of the default ($XDG_CONFIG_HOME/ares/config.toml\n\
 or ~/.config/ares/config.toml).\n\
 .TP\n\
-.B --voice NAME\n\
+.B \\-\\-voice NAME\n\
 Wording style for reports: {} (default: plain).\n\
 .TP\n\
-.B -h, --help\n\
+.B \\-h, \\-\\-help\n\
 Show command help and exit.\n\
 .TP\n\
-.B -V, --version\n\
+.B \\-V, \\-\\-version\n\
 Show the version and exit.\n\
 .SH COMMANDS\n",
         env!("CARGO_PKG_VERSION"),
@@ -1280,24 +1280,32 @@ Show the version and exit.\n\
         let synopsis = if spec.synopsis.is_empty() {
             spec.name.to_string()
         } else {
-            format!("{} {}", spec.name, spec.synopsis)
+            format!("{} {}", spec.name, spec.synopsis.replace("--", "\\-\\-"))
         };
-        out.push_str(&format!(".TP\n.B ares {synopsis}\n{}\n", spec.summary));
+        let summary = spec.summary.replace("--", "\\-\\-");
+        out.push_str(&format!(".TP\n.B ares {synopsis}\n{summary}\n"));
         for f in spec.flags {
             let arg = f.arg.map(|a| format!(" {a}")).unwrap_or_default();
+            let flag = f.flag.replace("--", "\\-\\-");
             out.push_str(&format!(
-                ".RS\n.TP\n.B {}{arg}\n{}\n.RE\n",
-                f.flag, f.description
+                ".RS\n.TP\n.B {flag}{arg}\n{}\n.RE\n",
+                f.description.replace("--", "\\-\\-")
             ));
         }
         for sub in spec.subcommands {
             out.push_str(&format!(
                 ".RS\n.TP\n.B {} {}\n{}\n",
-                spec.name, sub.name, sub.description
+                spec.name,
+                sub.name,
+                sub.description.replace("--", "\\-\\-")
             ));
             for f in sub.flags {
                 let arg = f.arg.map(|a| format!(" {a}")).unwrap_or_default();
-                out.push_str(&format!(".TP\n.B {}{arg}\n{}\n", f.flag, f.description));
+                let flag = f.flag.replace("--", "\\-\\-");
+                out.push_str(&format!(
+                    ".TP\n.B {flag}{arg}\n{}\n",
+                    f.description.replace("--", "\\-\\-")
+                ));
             }
             out.push_str(".RE\n");
         }
@@ -1313,7 +1321,7 @@ Default configuration file ($XDG_CONFIG_HOME/ares/config.toml when set).\n\
 ARES SQLite database ($XDG_DATA_HOME/ares/ares.db when set).\n\
 .TP\n\
 .I ~/.config/systemd/user/ares.service\n\
-Systemd user unit managed only by explicit \\fBares service install --yes\\fR or \\fBuninstall --yes\\fR.\n\
+Systemd user unit managed only by explicit \\fBares service install \\-\\-yes\\fR or \\fBuninstall \\-\\-yes\\fR.\n\
 .SH EXIT STATUS\n\
 .TP\n\
 .B 0\n\

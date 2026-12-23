@@ -55,7 +55,7 @@ impl fmt::Display for BackendError {
             BackendError::InvalidModel(m) => write!(f, "{m:?} is not a valid model name"),
             BackendError::NotRunning(port) => write!(
                 f,
-                "Ollama is not running on 127.0.0.1:{port}. Start it with `ollama serve` (or `sudo snap start ollama` if you installed the snap) and try again"
+                "Ollama is not running on 127.0.0.1:{port}. Start it with `ollama serve` (or `sudo snap start ollama` if you installed the snap) and try again."
             ),
             BackendError::ModelMissing(m) => {
                 write!(f, "the model '{m}' is not installed. Install it with: ollama pull {m}")

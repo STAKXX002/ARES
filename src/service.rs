@@ -131,7 +131,20 @@ pub fn install_unit(
     let parent = unit_path
         .parent()
         .ok_or_else(|| format!("invalid unit path: {}", unit_path.display()))?;
-    fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    match fs::symlink_metadata(parent) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(format!(
+                "refusing to write under symlink directory {}",
+                parent.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        Err(e) => return Err(format!("cannot inspect {}: {e}", parent.display())),
+    }
 
     if let Ok(meta) = fs::symlink_metadata(unit_path) {
         if meta.file_type().is_symlink() {

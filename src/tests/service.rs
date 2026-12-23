@@ -237,3 +237,19 @@ fn install_and_uninstall_require_yes_and_touch_only_the_single_unit_file() {
     assert_eq!(u_again, 1);
     assert!(u_err_again.contains("unit file not found"));
 }
+
+#[test]
+fn install_refuses_symlink_parent_directory() {
+    let t = TempDir::new();
+    let env = temp_home_env(&t);
+    let real_dir = t.path().join("real-user-dir");
+    fs::create_dir_all(&real_dir).unwrap();
+    let systemd_dir = t.path().join(".config/systemd");
+    fs::create_dir_all(&systemd_dir).unwrap();
+    std::os::unix::fs::symlink(&real_dir, systemd_dir.join("user")).unwrap();
+
+    let (code, _, err) = run_cli(&env, &["service", "install", "--yes"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("symlink directory"), "{err}");
+    assert!(!real_dir.join("ares.service").exists());
+}
