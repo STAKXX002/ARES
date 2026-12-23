@@ -414,7 +414,7 @@ fn changes_truncate_long_lists() {
         .map(|i| rep(&format!("r{i:02}"), Ok(st(1, None))))
         .collect();
     let out = changes_for(&before, &after, Voice::Plain);
-    assert!(out.contains("r07 (1 files), +3 more"), "{out}");
+    assert!(out.contains("r07 (1 file), +3 more"), "{out}");
 }
 
 #[test]
@@ -924,4 +924,80 @@ fn c1_controls_and_bidi_overrides_are_sanitized_in_terminal_output() {
             "render leaked {forbidden:?} in {out:?}"
         );
     }
+}
+
+#[test]
+fn singular_counts_render_correctly_in_changes_history_and_index() {
+    let ch = changes(
+        &ScanRecord {
+            id: 1,
+            started_at: 100,
+            repo_count: 1,
+        },
+        &ScanRecord {
+            id: 2,
+            started_at: 200,
+            repo_count: 1,
+        },
+        &crate::changes::Changes {
+            added: vec![],
+            removed: vec![],
+            changes: vec![
+                crate::changes::RepoChange {
+                    name: "a".into(),
+                    path: PathBuf::from("/r/a"),
+                    change: crate::changes::Change::BecameDirty { files: 1 },
+                },
+                crate::changes::RepoChange {
+                    name: "a".into(),
+                    path: PathBuf::from("/r/a"),
+                    change: crate::changes::Change::NewlyUnpushed { commits: 1 },
+                },
+            ],
+        },
+        200,
+        &opts(Voice::Plain, false),
+    );
+    assert!(ch.contains("became dirty:      a (1 file)\n"), "{ch}");
+    assert!(ch.contains("newly unpushed:    a (1 commit)\n"), "{ch}");
+
+    let idx = crate::render::index(&crate::index::IndexReport {
+        files_visited: 1,
+        excerpts_stored: 1,
+        ..crate::index::IndexReport::default()
+    });
+    assert!(idx.contains("1 file"), "{idx}");
+    assert!(idx.contains("1 excerpt,"), "{idx}");
+
+    let hist = crate::render::history(
+        &crate::history::HistoryReport {
+            days: 30,
+            scan_count: 2,
+            oldest_scan_at: Some(100),
+            newest_scan_at: Some(200),
+            repos: vec![crate::history::RepoHistory {
+                path: PathBuf::from("/r/a"),
+                name: "a".into(),
+                scans_seen: 2,
+                first_seen: 100,
+                last_seen: 200,
+                still_present: true,
+                consecutive_dirty_scans: 1,
+                dirty_since: Some(200),
+                consecutive_unpushed_scans: 2,
+                unpushed_since: Some(100),
+                unpushed_persisted: true,
+                branch_changes: vec![],
+                latest_branch: Some("main".into()),
+                latest_dirty_files: 1,
+                latest_unpushed: 1,
+                latest_error: false,
+            }],
+        },
+        None,
+        200,
+        &opts(Voice::Plain, false),
+    );
+    assert!(hist.contains("(1 file, since"), "{hist}");
+    assert!(hist.contains("(1 commit, since"), "{hist}");
 }

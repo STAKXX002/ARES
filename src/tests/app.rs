@@ -570,7 +570,7 @@ fn changes_reports_what_moved_between_the_last_two_scans() {
     assert!(out.starts_with("Comparing scan #1 (2 hours ago, 2024-10-04 00:00 UTC) with scan #2 (just now, 2024-10-04 02:00 UTC)."), "{out}");
     assert!(out.contains("new:               fresh\n"), "{out}");
     assert!(out.contains("gone:              gone\n"), "{out}");
-    assert!(out.contains("became dirty:      a (1 files)\n"), "{out}");
+    assert!(out.contains("became dirty:      a (1 file)\n"), "{out}");
 }
 
 #[test]

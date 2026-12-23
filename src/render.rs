@@ -523,7 +523,9 @@ pub fn changes(
             groups.push((label, items));
         };
         pick_kind("became dirty:", &|c| match c {
-            Change::BecameDirty { files } => Some(format!(" ({files} files)")),
+            Change::BecameDirty { files } => {
+                Some(format!(" ({})", count(*files as u64, "file", "files")))
+            }
             _ => None,
         });
         pick_kind("became clean:", &|c| match c {
@@ -535,7 +537,10 @@ pub fn changes(
             _ => None,
         });
         pick_kind("newly unpushed:", &|c| match c {
-            Change::NewlyUnpushed { commits } => Some(format!(" ({commits} commits)")),
+            Change::NewlyUnpushed { commits } => Some(format!(
+                " ({})",
+                count(*commits as u64, "commit", "commits")
+            )),
             _ => None,
         });
         pick_kind("pushed:", &|c| match c {
@@ -688,12 +693,12 @@ fn finish(
 /// Render the `index` summary and any read warnings.
 pub fn index(report: &IndexReport) -> String {
     let mut out = vec![format!(
-        "Indexed {} ({} updated, {} unchanged, {} sensitive metadata-only, {} excerpts, {} hashed, {} removed).",
+        "Indexed {} ({} updated, {} unchanged, {} sensitive metadata-only, {}, {} hashed, {} removed).",
         count(report.files_visited as u64, "file", "files"),
         report.files_updated,
         report.files_unchanged,
         report.sensitive_files,
-        report.excerpts_stored,
+        count(report.excerpts_stored as u64, "excerpt", "excerpts"),
         report.hashes_computed,
         report.pruned,
     )];
@@ -984,9 +989,9 @@ pub fn history(
         } else if let Some(since) = r.dirty_since {
             let days_dirty = now.saturating_sub(since) / 86_400;
             details.push(format!(
-                "dirty for {} ({} files, since {}, {} d / {})",
+                "dirty for {} ({}, since {}, {} d / {})",
                 count(r.consecutive_dirty_scans as u64, "scan", "scans"),
-                r.latest_dirty_files,
+                count(r.latest_dirty_files as u64, "file", "files"),
                 timefmt::ago(now, since),
                 days_dirty,
                 timefmt::format_utc(since)
@@ -1001,9 +1006,9 @@ pub fn history(
         if r.unpushed_persisted {
             if let Some(since) = r.unpushed_since {
                 details.push(format!(
-                    "unpushed persisted for {} ({} commits, since {})",
+                    "unpushed persisted for {} ({}, since {})",
                     count(r.consecutive_unpushed_scans as u64, "scan", "scans"),
-                    r.latest_unpushed,
+                    count(r.latest_unpushed as u64, "commit", "commits"),
                     timefmt::ago(now, since)
                 ));
             }
