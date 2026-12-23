@@ -221,7 +221,12 @@ fn cmd_config(global: &Global, env: &Env, out: &mut dyn Write, err: &mut dyn Wri
         "watch.interval_minutes: {}",
         cfg.watch.interval_minutes
     );
-    let _ = writeln!(out, "watch.online_every: {}", cfg.watch.online_every);
+    if cfg.watch.online_every_ignored {
+        let _ = writeln!(
+            out,
+            "watch.online_every: (ignored; ares watch is offline only)"
+        );
+    }
     0
 }
 
@@ -612,17 +617,17 @@ const GH_TIMEOUT: Duration = Duration::from_secs(20);
 /// on GitHub.
 /// Look up GitHub activity for the repositories whose origin is on github.com
 /// and for which `include(index)` is true. Others get `None`.
-fn online_activity(
-    p: &Prepared,
-    reports: &[repo::RemoteReport],
-    env: &Env,
-    include: &dyn Fn(usize) -> bool,
-) -> Vec<Option<Result<Activity, String>>> {
-    online_activity_for(&p.cfg, reports, env, include)
+fn warn_ignored_watch_online(cfg: &Config, err: &mut dyn Write) {
+    if cfg.watch.online_every_ignored {
+        let _ = writeln!(
+            err,
+            "ares: [watch] online_every is ignored; ares watch is offline only."
+        );
+    }
 }
 
-fn online_activity_for(
-    cfg: &Config,
+fn online_activity(
+    p: &Prepared,
     reports: &[repo::RemoteReport],
     env: &Env,
     include: &dyn Fn(usize) -> bool,
@@ -639,8 +644,8 @@ fn online_activity_for(
         .collect();
     // What the local clones last saw of origin, so GitHub's tip can be
     // compared with it. Local only: nothing here touches the network.
-    let timeout = cfg.git_timeout();
-    let local = repo::par_map(&on_github, cfg.git.max_parallel, |(path, _)| {
+    let timeout = p.cfg.git_timeout();
+    let local = repo::par_map(&on_github, p.cfg.git.max_parallel, |(path, _)| {
         repo::origin_refs(path, timeout).ok()
     });
     let targets: Vec<gh::fetch::Target> = on_github
@@ -648,22 +653,24 @@ fn online_activity_for(
         .zip(local)
         .map(|((_, repo), origin_refs)| gh::fetch::Target { repo, origin_refs })
         .collect();
-    let mut fetched =
-        gh::fetch::fetch_all(&env.gh_program, &targets, GH_TIMEOUT, cfg.git.max_parallel)
-            .into_iter();
-    let online: Vec<_> = reports
+    let mut fetched = gh::fetch::fetch_all(
+        &env.gh_program,
+        &targets,
+        GH_TIMEOUT,
+        p.cfg.git.max_parallel,
+    )
+    .into_iter();
+    reports
         .iter()
         .enumerate()
         .map(|(i, r)| if wanted(i, r) { fetched.next() } else { None })
-        .collect();
-    online
+        .collect()
 }
 
 fn watch_cycle(
     cfg: &Config,
     roots: &[PathBuf],
     db: &Path,
-    env: &Env,
     cycle: usize,
     at: u64,
     err: &mut dyn Write,
@@ -682,24 +689,8 @@ fn watch_cycle(
         .and_then(|mut store| store.record_scan(at, &reports))
         .map_err(|e| format!("could not record scan: {e}"))?;
 
-    let mut online_note = String::new();
-    if cfg.watch.online_every > 0 && cycle.is_multiple_of(cfg.watch.online_every) {
-        let remote_reports =
-            repo::remote_reports(&found.repos, cfg.git_timeout(), cfg.git.max_parallel);
-        let online = online_activity_for(cfg, &remote_reports, env, &|_| true);
-        let mut ok_count = 0usize;
-        let mut err_count = 0usize;
-        for entry in online.into_iter().flatten() {
-            match entry {
-                Ok(_) => ok_count += 1,
-                Err(_) => err_count += 1,
-            }
-        }
-        online_note = format!("; github {ok_count} ok, {err_count} failed");
-    }
-
     Ok(format!(
-        "cycle {cycle}: recorded scan #{} ({}){online_note}",
+        "cycle {cycle}: recorded scan #{} ({})",
         record.id,
         plural_repos(record.repo_count)
     ))
@@ -737,10 +728,11 @@ pub(crate) fn watch_with_clock<C: Clock>(
             return 1;
         }
     };
+    warn_ignored_watch_online(&cfg, err);
     let mins = args.interval.unwrap_or(cfg.watch.interval_minutes);
     let interval = Duration::from_secs(mins * 60);
     watch::run_loop(clock, interval, out, err, |cycle, at, cycle_err| {
-        watch_cycle(&cfg, &roots, &db, env, cycle, at, cycle_err)
+        watch_cycle(&cfg, &roots, &db, cycle, at, cycle_err)
     });
     0
 }
@@ -1352,11 +1344,11 @@ fn cmd_service(
             return 1;
         }
     };
+    warn_ignored_watch_online(&cfg, err);
     let spec = service::UnitSpec {
         exe_path: env::current_exe().unwrap_or_else(|_| PathBuf::from("ares")),
         config_path: global.config_path.as_ref().map(|p| abs(p, &env.cwd)),
         data_dir,
-        online: cfg.watch.online_every > 0,
     };
     let unit = match service::render_unit(&spec) {
         Ok(u) => u,

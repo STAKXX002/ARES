@@ -95,15 +95,14 @@ pub const MAX_INDEX_TIMEOUT_SECS: u64 = 3600;
 pub const DEFAULT_WATCH_INTERVAL_MINUTES: u64 = 30;
 pub const MIN_WATCH_INTERVAL_MINUTES: u64 = 5;
 pub const MAX_WATCH_INTERVAL_MINUTES: u64 = 1440;
-pub const MAX_WATCH_ONLINE_EVERY: usize = 10_000;
 
 /// Settings for `ares watch` background scanning.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchConfig {
     /// Minutes between scan cycles (5 to 1440, default 30).
     pub interval_minutes: u64,
-    /// Run GitHub `--online` lookups every Nth cycle (0 disables network).
-    pub online_every: usize,
+    /// True when an old config file still includes the removed `online_every` key.
+    pub online_every_ignored: bool,
 }
 
 /// Extra directories skipped by `ares index` in addition to `.git` and
@@ -182,7 +181,7 @@ impl Default for Config {
             },
             watch: WatchConfig {
                 interval_minutes: DEFAULT_WATCH_INTERVAL_MINUTES,
-                online_every: 0,
+                online_every_ignored: false,
             },
         }
     }

@@ -2,7 +2,7 @@ use crate::app::{self, run, Env};
 use crate::cli::{parse, Command};
 use crate::config::data_path_from;
 use crate::store::Store;
-use crate::tests::util::{git, init_repo, FakeGh, Route, TempDir};
+use crate::tests::util::{git, init_repo, FakeGh, TempDir};
 use crate::watch::{run_loop, Clock};
 use rusqlite::Connection;
 use std::fs;
@@ -200,7 +200,7 @@ fn watch_records_snapshots_offline_by_default_and_leaves_repos_unchanged() {
 }
 
 #[test]
-fn watch_runs_github_lookups_only_on_online_every_nth_cycle() {
+fn watch_ignores_online_every_and_stays_offline() {
     let t = TempDir::new();
     let code = t.path().join("code");
     let proj = code.join("proj");
@@ -211,14 +211,7 @@ fn watch_runs_github_lookups_only_on_online_every_nth_cycle() {
         &["remote", "add", "origin", "https://github.com/o/proj.git"],
     );
 
-    let gh = FakeGh::new(&[
-        Route::ok(
-            "repos/o/proj",
-            r#"{"open_issues_count": 0, "default_branch": "main"}"#,
-        ),
-        Route::ok("repos/o/proj/pulls*", "[]"),
-        Route::ok("repos/o/proj/actions/runs*", r#"{"workflow_runs": []}"#),
-    ]);
+    let gh = FakeGh::new(&[]);
     let env = sandbox_env(&t, &gh);
     let cfg_dir = t.path().join("cfg/ares");
     fs::create_dir_all(&cfg_dir).unwrap();
@@ -243,18 +236,20 @@ fn watch_runs_github_lookups_only_on_online_every_nth_cycle() {
     assert_eq!(exit, 0, "{}", String::from_utf8_lossy(&err));
 
     let stdout = String::from_utf8(out).unwrap();
+    let stderr = String::from_utf8(err).unwrap();
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 4, "{stdout}");
-    assert!(!lines[0].contains("github"), "cycle 1 must be offline");
-    assert!(lines[1].contains("github 1 ok, 0 failed"), "{stdout}");
-    assert!(!lines[2].contains("github"), "cycle 3 must be offline");
-    assert!(lines[3].contains("github 1 ok, 0 failed"), "{stdout}");
-    assert_eq!(
-        gh.calls().len(),
-        6,
-        "2 online cycles * 3 requests each: {:?}",
-        gh.calls()
+    for line in lines {
+        assert!(
+            !line.contains("github"),
+            "watch must stay offline: {stdout}"
+        );
+    }
+    assert!(
+        stderr.contains("online_every") && stderr.contains("ignored"),
+        "{stderr}"
     );
+    assert!(gh.calls().is_empty(), "watch must never call gh");
 }
 
 #[test]

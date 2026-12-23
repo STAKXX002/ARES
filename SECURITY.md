@@ -175,9 +175,9 @@ modified. Only the newest 1000 repository scans are kept.
 `ares watch` runs periodic scan cycles (every 5 to 1440 minutes, default 30)
 and writes only transactional scan snapshots to ARES's SQLite database. If the
 process is terminated or killed mid-cycle, uncommitted SQLite writes roll back
-cleanly on the next open. It never calls any AI model backend, and never
-touches the network unless `[watch] online_every` is set above zero (in which
-case it runs the read-only `gh` lookups on every Nth cycle only).
+cleanly on the next open. It never calls any AI model backend and never
+touches the network. Older configs that still contain `[watch] online_every`
+still load, with an "ignored" notice.
 
 `ares service print-unit`, `install`, and `uninstall` manage only
 `~/.config/systemd/user/ares.service` (or `$XDG_CONFIG_HOME/systemd/user/ares.service`).
@@ -192,9 +192,7 @@ can do:
   data directory (`$XDG_DATA_HOME/ares` or `~/.local/share/ares`). User
   repositories, home files, and system paths are read-only or inaccessible.
 - **Privileges**: `NoNewPrivileges=yes` prevents privilege escalation.
-- **Network**: `RestrictAddressFamilies=AF_UNIX` blocks IP sockets by default;
-  `AF_INET AF_INET6` are added only when `[watch] online_every > 0` is
-  configured when the unit is generated.
+- **Network**: `RestrictAddressFamilies=AF_UNIX` blocks IP sockets unconditionally.
 - **Resources**: `MemoryMax=100M`, `CPUQuota=20%`, `Nice=10`, and
   `IOSchedulingClass=idle` cap memory, CPU, and I/O priority.
 
@@ -204,9 +202,8 @@ can do:
   opens during indexing and duplicate checks pass `O_NOFOLLOW`), and `service`
   unit operations check `symlink_metadata` and pass `O_NOFOLLOW`.
 - The network is used only when you explicitly invoke `ares notifications`,
-  `ares github --online`, `ares ask --online`, or `ares watch` with
-  `[watch] online_every > 0` (through your own `gh`), and for `ares ask`,
-  which talks to Ollama on `127.0.0.1` only.
+  `ares github --online`, or `ares ask --online` (through your own `gh`), and
+  for `ares ask`, which talks to Ollama on `127.0.0.1` only.
 - Three direct dependencies (`rusqlite` with bundled SQLite, `serde_json`,
   and `libc`) plus their transitive crates, pinned in `Cargo.lock`. Review
   lockfile changes like any other code.

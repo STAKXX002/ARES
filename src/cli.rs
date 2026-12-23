@@ -369,7 +369,7 @@ const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "watch",
         synopsis: "[--interval MINUTES] [--root PATH]... [PATH]...",
-        summary: "Loop taking periodic scan snapshots into ares's database",
+        summary: "Loop taking periodic offline scan snapshots into ares's database (no network, no LLM)",
         flags: &[F_INTERVAL, F_ROOT],
         subcommands: &[],
     },

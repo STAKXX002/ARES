@@ -55,8 +55,10 @@ repository's commit history (`0.0.1`).
 
 ## Phase 4: Background watch and systemd service
 
-- Added `ares watch [--interval MINUTES]` and `[watch]` config (`interval_minutes`,
-  `online_every`) with an injectable clock loop and transactional snapshots.
+- Added `ares watch [--interval MINUTES]` and `[watch]` config (`interval_minutes`)
+  with an injectable clock loop and transactional snapshots (offline only;
+  older configs containing `online_every` are still accepted and ignored with
+  a notice).
 - Added `ares service print-unit | install [--yes] | uninstall [--yes]` producing
   a hardened systemd user unit (`NoNewPrivileges`, `ProtectSystem=strict`,
   `ProtectHome=read-only`, `ReadWritePaths` scoped to data dir, `PrivateTmp`,

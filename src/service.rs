@@ -17,7 +17,6 @@ pub struct UnitSpec {
     pub exe_path: PathBuf,
     pub config_path: Option<PathBuf>,
     pub data_dir: PathBuf,
-    pub online: bool,
 }
 
 /// Resolve the systemd user unit path: `$XDG_CONFIG_HOME/systemd/user/ares.service`
@@ -81,11 +80,6 @@ pub fn render_unit(spec: &UnitSpec) -> Result<String, String> {
     exec_parts.push("watch".to_string());
     let exec_start = exec_parts.join(" ");
     let rw_path = systemd_escape_arg(&data_dir);
-    let addr_families = if spec.online {
-        "AF_UNIX AF_INET AF_INET6"
-    } else {
-        "AF_UNIX"
-    };
 
     Ok(format!(
         "[Unit]
@@ -102,7 +96,7 @@ ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths={rw_path}
 PrivateTmp=yes
-RestrictAddressFamilies={addr_families}
+RestrictAddressFamilies=AF_UNIX
 MemoryMax=100M
 CPUQuota=20%
 Nice=10

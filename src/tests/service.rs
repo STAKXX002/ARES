@@ -97,7 +97,6 @@ fn golden_systemd_user_unit_and_online_address_family_toggle() {
         exe_path: PathBuf::from("/usr/local/bin/ares"),
         config_path: None,
         data_dir: PathBuf::from("/home/alice/.local/share/ares"),
-        online: false,
     };
     let expected_offline = "\
 [Unit]
@@ -125,14 +124,14 @@ WantedBy=default.target
 ";
     assert_eq!(render_unit(&offline_spec).unwrap(), expected_offline);
 
-    let online_spec = UnitSpec {
-        online: true,
+    let custom_cfg_spec = UnitSpec {
         config_path: Some(PathBuf::from("/home/alice/.config/ares/custom config.toml")),
         ..offline_spec
     };
-    let rendered_online = render_unit(&online_spec).unwrap();
-    assert!(rendered_online.contains("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n"));
-    assert!(rendered_online.contains(
+    let rendered_cfg = render_unit(&custom_cfg_spec).unwrap();
+    assert!(rendered_cfg.contains("RestrictAddressFamilies=AF_UNIX\n"));
+    assert!(!rendered_cfg.contains("AF_INET"));
+    assert!(rendered_cfg.contains(
         "ExecStart=/usr/local/bin/ares --config \"/home/alice/.config/ares/custom config.toml\" watch\n"
     ));
 
@@ -141,13 +140,12 @@ WantedBy=default.target
         exe_path: PathBuf::from("/usr/bin/ares"),
         config_path: None,
         data_dir: PathBuf::from("/tmp/bad\nUser=root"),
-        online: false,
     };
     assert!(render_unit(&bad).is_err());
 }
 
 #[test]
-fn print_unit_outputs_only_unit_and_reflects_online_config() {
+fn print_unit_outputs_only_unit_and_stays_offline_with_old_online_every() {
     let t = TempDir::new();
     let env = temp_home_env(&t);
 
@@ -171,7 +169,12 @@ fn print_unit_outputs_only_unit_and_reflects_online_config() {
     .unwrap();
     let (c2, o2, e2) = run_cli(&env, &["service", "print-unit"]);
     assert_eq!(c2, 0, "{e2}");
-    assert!(o2.contains("RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n"));
+    assert!(o2.contains("RestrictAddressFamilies=AF_UNIX\n"));
+    assert!(!o2.contains("AF_INET"));
+    assert!(
+        e2.contains("online_every") && e2.contains("ignored"),
+        "{e2}"
+    );
 }
 
 #[test]

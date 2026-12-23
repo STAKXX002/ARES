@@ -71,7 +71,7 @@ ares man | man -l -
 | `ares repos [--dirty] [--root PATH]... [PATH]...` | List repositories and their state. `--dirty` shows only those with uncommitted changes (plus any that could not be read). |
 | `ares status [--root PATH]... [PATH]...` | Overview of which repositories need attention, grouped by reason: conflicted, uncommitted, unpushed, behind, unreadable. |
 | `ares scan [--root PATH]... [PATH]...` | Same report as `status`, and also records a snapshot in ARES's database. Reports how the previous recorded scan compares in size and age. |
-| `ares watch [--interval MINUTES] [--root PATH]... [PATH]...` | Background loop that records a scan snapshot every interval (default `30`, range `5` to `1440` minutes) into ARES's database. Offline and no LLM unless `[watch] online_every` is nonzero (runs `gh` lookups every Nth cycle). |
+| `ares watch [--interval MINUTES] [--root PATH]... [PATH]...` | Background loop that records a scan snapshot every interval (default `30`, range `5` to `1440` minutes) into ARES's database. Offline only (no network, no LLM). |
 | `ares service print-unit \| install [--yes] \| uninstall [--yes]` | Print a hardened systemd user unit (`print-unit`), or write/remove `~/.config/systemd/user/ares.service` (`install`/`uninstall`, refusing unless `--yes` is given after showing the path and contents). Never runs `systemctl` itself. |
 | `ares changes [--since DAYS]` | Compare recorded scans: by default the last two scans, or with `--since DAYS` the oldest and newest scans inside that window. Reports new/removed repos, dirtiness changes, unpushed changes, branch switches, and readability changes. Read-only. |
 | `ares history [NAME] [--days N]` | Summarize stored scan history over `N` days (default `30`): how many consecutive recent scans each repository has been dirty (and since when), whether unpushed commits persisted, and branch changes across the window. Offline and read-only. |
@@ -132,7 +132,7 @@ timeout_secs = 60             # time budget per `ares index` run (1 to 3600)
 
 [watch]
 interval_minutes = 30         # scan interval for `ares watch`, 5 to 1440
-online_every = 0              # 0 = offline only; N > 0 runs GitHub lookups every Nth cycle
+                              # (older `online_every` keys are still accepted and ignored)
 ```
 
 Unknown keys are errors, so typos are caught rather than ignored. The
@@ -440,8 +440,7 @@ systemctl --user enable --now ares.service
 The unit executes `ares watch` with `NoNewPrivileges=yes`,
 `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths` limited to
 ARES's data directory (`$XDG_DATA_HOME/ares` or `~/.local/share/ares`),
-`PrivateTmp=yes`, `RestrictAddressFamilies=AF_UNIX` (adding `AF_INET AF_INET6`
-only when `[watch] online_every > 0`), `MemoryMax=100M`, `CPUQuota=20%`,
+`PrivateTmp=yes`, `RestrictAddressFamilies=AF_UNIX`, `MemoryMax=100M`, `CPUQuota=20%`,
 `Nice=10`, and `IOSchedulingClass=idle`. Note that ARES's data directory must
 already exist (for example after one `ares scan`) for systemd to mount
 `ReadWritePaths`. To remove it later:

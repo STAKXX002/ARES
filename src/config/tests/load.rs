@@ -389,7 +389,7 @@ timeout_secs = 120
 fn watch_settings_have_safe_defaults_and_validate_ranges() {
     let d = Config::default();
     assert_eq!(d.watch.interval_minutes, 30);
-    assert_eq!(d.watch.online_every, 0);
+    assert!(!d.watch.online_every_ignored);
 
     let c = load(
         r#"
@@ -400,7 +400,7 @@ online_every = 4
     )
     .unwrap();
     assert_eq!(c.watch.interval_minutes, 5);
-    assert_eq!(c.watch.online_every, 4);
+    assert!(c.watch.online_every_ignored);
 
     assert_eq!(
         load("[watch]\ninterval_minutes = 1440\n")
@@ -409,19 +409,16 @@ online_every = 4
             .interval_minutes,
         1440
     );
-    assert_eq!(
+    assert!(
         load("[watch]\nonline_every = 0\n")
             .unwrap()
             .watch
-            .online_every,
-        0
+            .online_every_ignored
     );
 
     assert!(load("[watch]\ninterval_minutes = 4\n").is_err());
     assert!(load("[watch]\ninterval_minutes = 1441\n").is_err());
     assert!(load("[watch]\ninterval_minutes = \"30\"\n").is_err());
-    assert!(load("[watch]\nonline_every = -1\n").is_err());
-    assert!(load("[watch]\nonline_every = \"2\"\n").is_err());
     assert!(load("[watch]\nunknown_key = 1\n").is_err());
 }
 
