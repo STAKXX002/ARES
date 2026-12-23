@@ -9,7 +9,7 @@
 //! written by a newer ARES is refused rather than risking corruption.
 
 use crate::repo::{RepoReport, RepoState};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OpenFlags};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
@@ -256,17 +256,88 @@ impl Store {
     }
 
     /// Open the database only if it already exists. Used by read-only
-    /// commands so that merely looking never creates files.
+    /// commands so that merely looking never creates files or modifies
+    /// permissions/bytes when the schema is already current.
     pub fn open_existing(path: &Path) -> Result<Option<Store>, StoreError> {
-        match fs::symlink_metadata(path) {
-            Ok(meta) if meta.file_type().is_symlink() => Err(StoreError::Io(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "database path is a symlink",
-            ))),
-            Ok(_) => Store::open(path).map(Some),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(StoreError::Io(e)),
+        if let Some(dir) = path.parent() {
+            if !dir.as_os_str().is_empty() {
+                match fs::symlink_metadata(dir) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        return Err(StoreError::Io(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "database directory is a symlink",
+                        )));
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+                    Err(e) => return Err(StoreError::Io(e)),
+                }
+            }
         }
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(StoreError::Io(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "database path is a symlink",
+                )));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(StoreError::Io(e)),
+        }
+        // Verify non-symlink without create/write flags or chmod.
+        match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+        {
+            Ok(file) => drop(file),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(StoreError::Io(e)),
+        }
+
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.pragma_update(None, "trusted_schema", "OFF")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let current: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if current < 0 {
+            return Err(StoreError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("corrupt database schema version {current}"),
+            )));
+        }
+        if current > SCHEMA_VERSION {
+            return Err(StoreError::NewerSchema {
+                found: current,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        if current == SCHEMA_VERSION {
+            return Ok(Some(Store { conn }));
+        }
+        // Older schema: drop read-only handle and upgrade ARES's own database
+        // without ever creating a new file.
+        drop(conn);
+        match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(false)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+        {
+            Ok(file) => drop(file),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(StoreError::Io(e)),
+        }
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        Store::init(conn).map(Some)
     }
 
     #[cfg(test)]

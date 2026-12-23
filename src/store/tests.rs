@@ -362,6 +362,55 @@ fn open_existing_does_not_create_anything() {
 }
 
 #[test]
+fn open_existing_is_read_only_and_preserves_permissions_and_bytes() {
+    let t = TempDir::new();
+    let dir = t.path().join("ares");
+    let db = dir.join("ares.db");
+    {
+        let mut s = Store::open(&db).unwrap();
+        s.record_scan(100, &[ok("a", 1, None)]).unwrap();
+    }
+    let before_bytes = fs::read(&db).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let s = Store::open_existing(&db).unwrap().unwrap();
+    assert_eq!(s.latest_scan().unwrap().unwrap().started_at, 100);
+    // Attempting a write must fail because the handle is SQLITE_OPEN_READ_ONLY.
+    assert!(s.conn.execute("DELETE FROM scans", []).is_err());
+    drop(s);
+
+    assert_eq!(
+        fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    assert_eq!(
+        fs::metadata(&db).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+    assert_eq!(fs::read(&db).unwrap(), before_bytes);
+}
+
+#[test]
+fn open_existing_upgrades_v1_database_without_creating_new_files() {
+    let t = TempDir::new();
+    let db = t.path().join("v1.db");
+    {
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch(MIGRATIONS[0]).unwrap();
+        c.execute_batch("PRAGMA user_version = 1;").unwrap();
+        c.execute(
+            "INSERT INTO scans (started_at, repo_count) VALUES (77, 1)",
+            [],
+        )
+        .unwrap();
+    }
+    let s = Store::open_existing(&db).unwrap().unwrap();
+    assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+    assert_eq!(s.latest_scan().unwrap().unwrap().started_at, 77);
+}
+
+#[test]
 fn v1_database_upgrades_to_v2_preserving_existing_scans() {
     let t = TempDir::new();
     let db = t.path().join("v1.db");
