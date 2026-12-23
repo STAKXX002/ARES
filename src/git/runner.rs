@@ -88,6 +88,8 @@ pub enum RunError {
     Timeout(Duration),
     /// git produced more output than ARES will keep.
     OutputTooLarge { limit: usize },
+    /// ARES refused to run the query for safety reasons.
+    Refused(String),
 }
 
 impl fmt::Display for RunError {
@@ -103,6 +105,7 @@ impl fmt::Display for RunError {
             RunError::OutputTooLarge { limit } => {
                 write!(f, "git produced more than {limit} bytes of output")
             }
+            RunError::Refused(reason) => write!(f, "{reason}"),
         }
     }
 }
@@ -233,12 +236,10 @@ fn ensure_no_repo_filters(repo: &Path, timeout: Duration) -> Result<(), RunError
     let captured = capture_git(cmd, timeout, 64 * 1024)?;
     // `git config --get-regexp` exits 0 when matches exist, 1 when none exist.
     if captured.status.success() && !captured.stdout.is_empty() {
-        return Err(RunError::Failed {
-            code: None,
-            stderr:
-                "refused to inspect repository: local git config defines an external filter driver"
-                    .to_string(),
-        });
+        return Err(RunError::Refused(
+            "refused to inspect repository: local git config defines an external filter driver"
+                .to_string(),
+        ));
     }
     Ok(())
 }

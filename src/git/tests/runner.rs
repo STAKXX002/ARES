@@ -209,8 +209,19 @@ fn hostile_repo_config_executes_nothing_during_queries() {
     std::thread::sleep(Duration::from_millis(1100));
     fs::write(t.path().join("a.txt"), "world\n").unwrap();
 
+    let status_err = run(t.path(), Query::Status, DEFAULT_TIMEOUT).unwrap_err();
+    match &status_err {
+        RunError::Refused(msg) => assert!(msg.contains("external filter driver"), "{msg}"),
+        other => panic!("expected RunError::Refused, got {other:?}"),
+    }
+    let rendered = status_err.to_string();
+    assert!(!rendered.contains("signal"), "{rendered}");
+    assert!(
+        rendered.contains("refused to inspect repository"),
+        "{rendered}"
+    );
+
     for q in [
-        Query::Status,
         Query::RemoteUrl,
         Query::OriginRefs,
         Query::LastCommitTime,
