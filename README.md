@@ -75,11 +75,11 @@ ares man | man -l -
 | `ares service print-unit \| install [--yes] \| uninstall [--yes]` | Print a hardened systemd user unit (`print-unit`), or write/remove `~/.config/systemd/user/ares.service` (`install`/`uninstall`, refusing unless `--yes` is given after showing the path and contents). Never runs `systemctl` itself. |
 | `ares changes [--since DAYS]` | Compare recorded scans: by default the last two scans, or with `--since DAYS` the oldest and newest scans inside that window. Reports new/removed repos, dirtiness changes, unpushed changes, branch switches, and readability changes. Read-only. |
 | `ares history [NAME] [--days N]` | Summarize stored scan history over `N` days (default `30`): how many consecutive recent scans each repository has been dirty (and since when), whether unpushed commits persisted, and branch changes across the window. Offline and read-only. |
-| `ares github [--online] [--root PATH]... [PATH]...` | Show which repositories have a github.com `origin`, as `owner/name`. By default this reads local git configuration only. With `--online` it also reports open pull requests, open issues, the latest CI run on the default branch, the last push, and whether GitHub has commits you have not fetched, using your `gh` login. |
+| `ares github [--online] [--root PATH]... [PATH]...` | Show which repositories have a github.com `origin`, as `owner/name`. By default this reads local git configuration only. With `--online` it also reports open pull requests, open issues, the latest CI run on the default branch (and failing latest runs on non-default branches within 30 days, skipping `pull_request` events), the last push, and whether GitHub has commits you have not fetched, using your `gh` login. |
 | `ares notifications [--all]` | List GitHub notifications through your `gh` login, grouped by repository with counts first (unread only by default, or read and unread with `--all`). Strictly `GET` and never marks notifications as read. Requires explicit invocation. |
 | `ares recent [--limit N] [--root PATH]... [PATH]...` | Show the newest `N` commits across local branches per repository (default `3`, max `50`). Commit subjects have control characters stripped and are never sent to facts or AI prompts. Offline and read-only. |
 | `ares stale [--days N] [--root PATH]... [PATH]...` | List repositories whose newest commit (on any local branch) is at least N days old, longest-quiet first, with any uncommitted files or unpushed commits that suggest unfinished work. Default 90 days. Offline and read-only. |
-| `ares ask [QUESTION] [--model NAME] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...` | Asks a model running on this machine (Ollama) about your projects. The model sees only numbered measured facts, and its answer is checked against them before anything is shown. `--dry-run` prints exactly what the model would receive and sends nothing. See "Asking questions" below. |
+| `ares ask [QUESTION] [--model NAME] [--explain] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...` | For attention questions (e.g. "what needs attention?"), prints the ranked attention list immediately without calling Ollama; add `--explain` for optional local Ollama wording. Other questions ask Ollama using only numbered measured facts, verified before display (falling back to measured facts if Ollama is unavailable). `--dry-run` prints exactly what the model would receive and sends nothing. See "Asking questions" below. |
 | `ares index [--root PATH]... [PATH]...` | Index files under configured or given roots into ARES's SQLite database. Skips `.git`, excluded directories, symlinks, and model weights; records metadata only for secret-like files; stores up to 64 KiB of text for allowlisted docs. |
 | `ares files search QUERY [--ext EXT] [--limit N]` | Search indexed filenames and allowlisted documentation excerpts using SQLite FTS5 (plus `LIKE` for paths). Never returns sensitive files. Read-only. |
 | `ares files duplicates [--min-size N]` | Find duplicate files by size, 64-bit FNV-1a pre-filter hash, and byte-for-byte confirmation on disk. Default minimum size 1 byte. Read-only. |
@@ -158,12 +158,40 @@ words around the facts. The per-repository lines are
 identical for every voice, read errors are always stated plainly, and
 tests enforce both rules.
 
+## Output style and progress
+
+`repos`, `github`, and the `ask` attention table share aligned columns and a
+consistent symbol/colour style:
+
+- **Colour and symbols:** ANSI colours and Unicode symbols are enabled only
+  when stdout is an interactive terminal and `TERM` is not `dumb`. Unicode
+  symbols also require a UTF-8 locale; otherwise plain ASCII fallbacks
+  (`[!]` / `[CI]` / `^` / `*` / `v` / `ok` / `ERR`) are used.
+- **`NO_COLOR`:** When set to a non-empty value, `NO_COLOR` disables colour
+  only — Unicode symbols remain on a UTF-8 terminal.
+- **Attention table:** Fits within 80 columns, wrapping long details, showing
+  only non-zero counts (for example, `13 modified` or `7 modified, 1
+  untracked`), labeling dirty trees as `uncommitted`, and expanding the repo
+  column into spare width. Clones of other accounts (`[github] accounts`) are
+  not listed for being behind only, while their conflicts, uncommitted work,
+  and unpushed commits are still shown.
+- **Progress on stderr:** When stderr is a terminal and scanning or GitHub
+  lookups take longer than 150 ms, `stale`, `github --online`, and `ask`
+  show a single-line progress counter (`Scanning repositories X/N`,
+  `Checking GitHub X/N`) and clear it before exiting. Output stays in stable
+  input order even though per-repo git inspection and `gh` requests run
+  concurrently (up to 8 concurrent `gh` subprocesses).
+
 ## Asking questions (AI layer)
 
-ARES is useful without any AI, and always will be. The optional AI layer
-answers questions such as "what needs my attention?" by summarizing facts
-ARES has already measured, using a model that runs on your own machine through
-[Ollama](https://ollama.com). Nothing leaves your computer.
+ARES is useful without any AI, and always will be. For attention questions
+(common phrasings such as "what needs attention?" or "which repos need
+attention?"), `ares ask` prints the deterministically ranked list
+(conflicted, failing CI, unpushed, uncommitted, behind; unreadable repos shown
+separately) immediately without waiting for Ollama. Pass `--explain` to also
+ask a local model through [Ollama](https://ollama.com) to word the ranked
+list; nothing leaves your computer. Other questions still use Ollama by
+default, and print the measured facts if Ollama is unavailable.
 
 One-time setup:
 
@@ -181,7 +209,8 @@ model = "qwen2.5:1.5b"
 and ask:
 
 ```bash
-ares ask "which projects need attention?" --root ~/projects
+ares ask "which projects need attention?" --root ~/projects            # instant ranked list, no Ollama
+ares ask "which projects need attention?" --root ~/projects --explain  # add local Ollama wording
 ares ask "which projects need attention?" --root ~/projects --online   # include GitHub facts
 ares ask "what is neglected?" --model llama3.2:3b --alias --root ~/projects
 ```
@@ -210,14 +239,18 @@ How the answer is checked, before you see it:
 
 - every cited id must be a real fact;
 - every number in a statement must appear in the facts it cites;
-- every repository it names must be the subject of a fact it cites;
+- every repository it names must be the subject of a fact it cites, and a
+  statement citing repository facts must name a repository;
+- a statement's claim category must match the kinds of the facts it cites;
 - a statement that cites nothing may not contain a number or a repository
   name, and is marked `(inferred, no fact cited)`.
 
 Statements that fail are not shown. ARES says how many were rejected and why,
 and `--show-rejected` also prints what the model actually said, so you can see
 whether a rejection was a real mistake or the checker being strict.
-If the model is unreachable, ARES says so and exits with an error. If the reply
+If the model is unreachable or not configured, ARES says so and exits with an
+error while still printing the measured facts (or the ranked attention list,
+which is already on screen). If the reply
 is unusable, or nothing in it verifies, ARES prints the measured facts
 themselves instead, so `ares ask` is never worse than `ares status`.
 
@@ -363,10 +396,18 @@ and `.bin`/`.h5`/`.hdf5`/`.pb` files of at least 1 MiB).
 ## GitHub access
 
 `ares github --online` runs `gh api --method GET ...` for a small fixed set
-of read-only requests per repository (details, open pull requests, latest
-workflow run, and a comparison of GitHub's default branch with your last
+of read-only requests per repository (details, open pull requests, recent
+workflow runs, and a comparison of GitHub's default branch with your last
 fetch). Requirements: `gh` installed and logged in (`gh auth login`).
 ARES never sees or stores your token. It only asks `gh` to make the calls.
+
+For workflow runs, ARES requests `actions/runs?per_page=30`, skips
+`pull_request` events by checking each run's `event` field, keeps the latest
+run per `(branch, workflow_id)`, counts each failing branch once, and ignores
+non-default-branch failures older than 30 days. Local output names failing
+branches and workflows (sanitized), while AI facts receive only the count of
+failing non-default branches. Requests run concurrently under a shared cap of
+at most 8 `gh` subprocesses at once, with output kept in stable order.
 
 Nothing goes online unless you pass `--online`. Only repositories whose
 `origin` is on github.com are queried. Pull requests are counted from the

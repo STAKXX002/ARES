@@ -80,3 +80,24 @@ repository's commit history (`0.0.1`).
   key buffers, and added deterministic seeded random-input tests across parsers.
 - Added `ares completions bash|zsh|fish`, `ares man`, installation docs, and
   this changelog driven by a single CLI specification table.
+
+## Attention, output styling, and performance
+
+- Added deterministic attention ranking (`conflicted` → failing CI → `unpushed`
+  → `uncommitted` → `behind`, unreadable separately) with non-default-branch
+  failing CI detection (`actions/runs?per_page=30`, `event` filtering, latest
+  per `(branch, workflow_id)`, 30-day window; branch/workflow names kept local
+  only, never in AI payloads).
+- Updated `ares ask` to print the ranked attention list immediately without
+  waiting for Ollama, gating local Ollama wording behind `--explain`, and
+  tightened answer verification to reject unnamed repo citations and
+  claim/fact-kind mismatches.
+- Added shared aligned column formatting and terminal styling (`NO_COLOR`
+  disables colour only; Unicode symbols on UTF-8 TTY with ASCII fallback;
+  untrusted text sanitized before colour). Attention table fits in 80 columns
+  with non-zero counts only, `uncommitted` label, expanded repo names, and
+  behind-only other-account clones excluded.
+- Fused per-repo `git` inspection passes, bounded concurrent `gh` requests
+  (`MAX_NETWORK_WORKERS = 8`) with notifications fetched in parallel, and
+  added delayed single-line progress output on stderr TTY.
+- Skipped `.history` folders during discovery by default.

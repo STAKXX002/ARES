@@ -55,8 +55,10 @@ or is still only a design target.
 7. **Untrusted text is data.** Directory names, indexed file names,
    documentation excerpts, commit subjects, notification titles, and Git error
    text can be attacker-controlled. Control characters in them are replaced or
-   stripped before printing, so a crafted name, commit, notification, or file
-   cannot inject terminal escape sequences. Commit subjects and notification
+   stripped before printing — and always *before* any ANSI color codes are
+   wrapped around them (`Style::paint_untrusted`) — so a crafted name, commit,
+   notification, branch, workflow, or file cannot inject terminal escape
+   sequences. Commit subjects, branch names, workflow names, and notification
    titles are never passed into AI facts or model payloads. *Enforced today
    and tested.* Text a model returns gets the same treatment. See the AI
    layer below for prompt injection.
@@ -79,8 +81,10 @@ you invoke them explicitly. They do so by running your own `gh`.
   non-default branches enters AI facts — never branch names, workflow names,
   or notification titles. There is no way to
   add a request body, field flags, another HTTP method (such as `PATCH` or
-  `PUT` to mark notifications read), or another endpoint. Tests check every
-  call `gh` receives.
+  `PUT` to mark notifications read), or another endpoint. Concurrent requests
+  share a hard cap of `MAX_NETWORK_WORKERS = 8` `gh` subprocesses across
+  repositories, pull requests, workflow runs, branch comparisons, and
+  notifications. Tests check every call `gh` receives.
 - **Your login is broader than ARES needs.** A normal `gh` login has scopes
   such as `repo` and `workflow`, which could modify things. ARES cannot be
   stopped by GitHub from misbehaving with that token, so its safety here
@@ -132,10 +136,12 @@ sends nothing.
   and that the answer is shown with real names only on your machine.
 - **Output is verified, then shown as text.** A reply must be JSON statements
   that cite fact ids. ARES shows a statement only if every cited id exists,
-  every number in it appears in the cited facts, and every repository it names
-  is the subject of a cited fact. Uncited statements may not contain numbers
-  or repository names, and are marked as inferred. Anything else is dropped
-  and counted. If nothing verifies, the measured facts are printed instead.
+  every number in it appears in the cited facts, every repository it names
+  is the subject of a cited fact, a statement citing repository facts names a
+  repository, and the statement's claim category matches the kinds of the facts
+  it cites. Uncited statements may not contain numbers or repository names,
+  and are marked as inferred. Anything else is dropped and counted. If nothing
+  verifies, the measured facts are printed instead.
   Control characters are stripped from model text before it is printed.
   Replies are read as they stream in, but each statement is checked the
   moment it is complete and only then shown, so unverified text is never
