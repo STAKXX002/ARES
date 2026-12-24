@@ -51,6 +51,7 @@ fn sandbox_env(t: &TempDir, gh: &FakeGh) -> Env {
         now_secs: 1_700_000_000,
         gh_program: gh.program.clone(),
         stdout_is_tty: false,
+        stderr_is_tty: false,
         no_color: false,
         term_is_dumb: false,
         utf8_locale: false,

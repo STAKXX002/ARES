@@ -41,6 +41,7 @@ impl Sandbox {
     fn env(&self) -> Env {
         Env {
             stdout_is_tty: false,
+            stderr_is_tty: false,
             no_color: false,
             term_is_dumb: false,
             utf8_locale: false,

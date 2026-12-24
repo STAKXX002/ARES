@@ -31,6 +31,8 @@ use crate::watch::{self, Clock};
 use std::env;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Everything ARES reads from the process environment.
@@ -46,6 +48,8 @@ pub struct Env {
     /// Whether standard output is a terminal, where colors, Unicode symbols,
     /// and typing animations may be used.
     pub stdout_is_tty: bool,
+    /// Whether standard error is a terminal, where live progress may be shown.
+    pub stderr_is_tty: bool,
     /// Whether `NO_COLOR` is set to a non-empty value (disables color only).
     pub no_color: bool,
     /// Whether `TERM` is `"dumb"`.
@@ -62,6 +66,7 @@ impl Env {
             xdg_data_home: env::var("XDG_DATA_HOME").ok(),
             cwd: env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
             stdout_is_tty: std::io::IsTerminal::is_terminal(&std::io::stdout()),
+            stderr_is_tty: std::io::IsTerminal::is_terminal(&std::io::stderr()),
             no_color: env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()),
             term_is_dumb: env::var("TERM").is_ok_and(|t| t == "dumb"),
             utf8_locale: crate::style::env_is_utf8(),
@@ -649,11 +654,61 @@ fn warn_ignored_watch_online(cfg: &Config, err: &mut dyn Write) {
     }
 }
 
+/// Delayed single-line progress reporter written to process stderr only on a TTY.
+struct StderrProgress<'a> {
+    label: &'a str,
+    started: Instant,
+    enabled: bool,
+    shown: AtomicBool,
+    lock: Mutex<()>,
+}
+
+const PROGRESS_DELAY: Duration = Duration::from_millis(150);
+
+impl<'a> StderrProgress<'a> {
+    fn new(label: &'a str, enabled: bool) -> StderrProgress<'a> {
+        StderrProgress {
+            label,
+            started: Instant::now(),
+            enabled,
+            shown: AtomicBool::new(false),
+            lock: Mutex::new(()),
+        }
+    }
+
+    fn update(&self, done: usize, total: usize) {
+        if !self.enabled || total <= 1 {
+            return;
+        }
+        if done < total && self.started.elapsed() < PROGRESS_DELAY {
+            return;
+        }
+        if let Ok(_guard) = self.lock.lock() {
+            self.shown.store(true, Ordering::Relaxed);
+            let mut w = std::io::stderr();
+            let _ = write!(w, "\r{} {done}/{total}", self.label);
+            let _ = w.flush();
+        }
+    }
+
+    fn finish(&self) {
+        if self.shown.load(Ordering::Relaxed) {
+            if let Ok(_guard) = self.lock.lock() {
+                let mut w = std::io::stderr();
+                let _ = write!(w, "\r\x1b[K");
+                let _ = w.flush();
+            }
+        }
+    }
+}
+
 fn online_activity(
     p: &Prepared,
     reports: &[repo::RemoteReport],
     env: &Env,
     include: &dyn Fn(usize) -> bool,
+    sem: &gh::fetch::Semaphore,
+    progress: Option<&(dyn Fn(usize, usize) + Sync)>,
 ) -> Vec<Option<Result<Activity, String>>> {
     let wanted =
         |i: usize, r: &repo::RemoteReport| matches!(&r.remote, Ok(Remote::GitHub(_))) && include(i);
@@ -676,12 +731,14 @@ fn online_activity(
         .zip(local)
         .map(|((_, repo), origin_refs)| gh::fetch::Target { repo, origin_refs })
         .collect();
-    let mut fetched = gh::fetch::fetch_all(
+    let mut fetched = gh::fetch::fetch_all_with_progress(
+        sem,
         &env.gh_program,
         &targets,
         GH_TIMEOUT,
         p.cfg.git.max_parallel,
         env.now_secs,
+        progress,
     )
     .into_iter();
     reports
@@ -783,7 +840,15 @@ fn cmd_github(
         return 0;
     }
 
-    let online = online_activity(&p, &reports, env, &|_| true);
+    let online = {
+        let progress = StderrProgress::new("Checking GitHub", env.stderr_is_tty);
+        let cb = |d: usize, t: usize| progress.update(d, t);
+        let sem =
+            gh::fetch::Semaphore::new(p.cfg.git.max_parallel.min(gh::fetch::MAX_NETWORK_WORKERS));
+        let res = online_activity(&p, &reports, env, &|_| true, &sem, Some(&cb));
+        progress.finish();
+        res
+    };
     let _ = write!(
         out,
         "{}",
@@ -823,11 +888,24 @@ fn cmd_stale(
     };
     let days = args.days.unwrap_or(p.cfg.stale.days);
     let timeout = p.cfg.git_timeout();
-    let reports = repo::inspect_all(&p.found.repos, timeout, p.cfg.git.max_parallel);
-    let last = repo::par_map(&p.found.repos, p.cfg.git.max_parallel, |path| {
-        repo::last_commit_time(path, timeout)
-    });
-    let paired: Vec<_> = reports.into_iter().zip(last).collect();
+    // Fused single pass per repository instead of two sequential barriers.
+    let paired = {
+        let progress = StderrProgress::new("Scanning repositories", env.stderr_is_tty);
+        let cb = |d: usize, t: usize| progress.update(d, t);
+        let res = repo::par_map_progress(
+            &p.found.repos,
+            p.cfg.git.max_parallel,
+            |path| {
+                (
+                    repo::inspect(path, timeout),
+                    repo::last_commit_time(path, timeout),
+                )
+            },
+            Some(&cb),
+        );
+        progress.finish();
+        res
+    };
     let report = stale::classify(&paired, env.now_secs, days);
     let opts = RenderOptions {
         voice: p.voice,
@@ -922,16 +1000,39 @@ fn cmd_ask(
     let timeout = p.cfg.git_timeout();
     let workers = p.cfg.git.max_parallel;
 
-    let reports = repo::inspect_all(&p.found.repos, timeout, workers);
-    let last = repo::par_map(&p.found.repos, workers, |path| {
-        repo::last_commit_time(path, timeout)
-    });
-    let paired: Vec<_> = reports.iter().cloned().zip(last).collect();
+    // Fused single pass per repository; skip `last_commit_time` for attention questions.
+    let fused = {
+        let progress = StderrProgress::new("Scanning repositories", env.stderr_is_tty);
+        let cb = |d: usize, t: usize| progress.update(d, t);
+        let res = repo::par_map_progress(
+            &p.found.repos,
+            workers,
+            |path| {
+                let rep = repo::inspect(path, timeout);
+                let last = if is_attn {
+                    Ok(None)
+                } else {
+                    repo::last_commit_time(path, timeout)
+                };
+                let remote = repo::remote_report(path, timeout);
+                (rep, last, remote)
+            },
+            Some(&cb),
+        );
+        progress.finish();
+        res
+    };
+    let mut reports = Vec::with_capacity(fused.len());
+    let mut paired = Vec::with_capacity(fused.len());
+    let mut remotes = Vec::with_capacity(fused.len());
+    for (rep, last, remote) in fused {
+        paired.push((rep.clone(), last));
+        reports.push(rep);
+        remotes.push(remote);
+    }
     let stale_report = stale::classify(&paired, env.now_secs, p.cfg.stale.days);
     let scanned = started.elapsed();
 
-    // Where each origin points is read from local git config, with no network.
-    let remotes = repo::remote_reports(&p.found.repos, timeout, workers);
     let origins: Vec<repo::Origin> = remotes
         .iter()
         .map(|r| repo::origin_of(&r.remote, &p.cfg.github.accounts))
@@ -947,22 +1048,34 @@ fn cmd_ask(
         );
     }
 
-    // Clones of other accounts' projects are not looked up on GitHub: their
-    // activity is not reported, so the requests would only cost time.
-    let online = if args.online {
-        Some(online_activity(&p, &remotes, env, &|i| {
-            origins[i] != repo::Origin::Other
-        }))
+    // Run GitHub activity and notifications concurrently under a shared network cap.
+    let (online, unread_notifications) = if args.online {
+        let progress = StderrProgress::new("Checking GitHub", env.stderr_is_tty);
+        let cb = |d: usize, t: usize| progress.update(d, t);
+        let sem =
+            gh::fetch::Semaphore::new(p.cfg.git.max_parallel.min(gh::fetch::MAX_NETWORK_WORKERS));
+        let (act, notif) = std::thread::scope(|scope| {
+            let notif_handle = scope.spawn(|| {
+                let _permit = sem.acquire();
+                gh::notifications::fetch_notifications(&env.gh_program, false, GH_TIMEOUT)
+                    .ok()
+                    .map(|l| l.items.iter().filter(|n| n.unread).count())
+            });
+            let act = online_activity(
+                &p,
+                &remotes,
+                env,
+                &|i| origins[i] != repo::Origin::Other,
+                &sem,
+                Some(&cb),
+            );
+            let notif = notif_handle.join().expect("notifications worker panicked");
+            (act, notif)
+        });
+        progress.finish();
+        (Some(act), notif)
     } else {
-        None
-    };
-
-    let unread_notifications = if args.online {
-        gh::notifications::fetch_notifications(&env.gh_program, false, GH_TIMEOUT)
-            .ok()
-            .map(|l| l.items.iter().filter(|n| n.unread).count())
-    } else {
-        None
+        (None, None)
     };
 
     let github = started.elapsed() - scanned;

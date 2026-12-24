@@ -380,3 +380,67 @@ fn falls_back_to_default_branch_when_top_page_is_full_of_other_branches() {
         .iter()
         .any(|c| c.ends_with("actions/runs?per_page=30&branch=main")));
 }
+
+#[test]
+fn semaphore_bounds_concurrent_permits() {
+    use crate::gh::fetch::Semaphore;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let sem = Arc::new(Semaphore::new(2));
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            let sem = Arc::clone(&sem);
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            scope.spawn(move || {
+                let _p = sem.acquire();
+                let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(cur, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(20));
+                active.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+    });
+    assert!(peak.load(Ordering::SeqCst) <= 2);
+    assert_eq!(active.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn fetch_activity_runs_pulls_runs_and_compare_concurrently() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
+
+    let dir = crate::tests::util::TempDir::new();
+    let script = dir.path().join("slow_gh");
+    std::fs::write(
+        &script,
+        r#"#!/bin/sh
+sleep 0.12
+for a in "$@"; do last="$a"; done
+case "$last" in
+  */pulls*) echo '[]' ;;
+  */actions/runs*) echo '{"workflow_runs":[]}' ;;
+  */compare/*) echo '{"status":"identical","ahead_by":0,"behind_by":0}' ;;
+  repos/*) echo '{"default_branch":"main","open_issues_count":0}' ;;
+  *) echo '{}' ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let start = Instant::now();
+    let a = fetch_activity(&script, &repo("o", "n"), Some(&refs("main")), T, NOW).unwrap();
+    let elapsed = start.elapsed();
+    assert_eq!(a.sync, Some(SyncState::Current));
+    // 4 calls of 120ms each: sequential would be >=480ms; parallel Repo + {Pulls, Runs, Compare}
+    // is ~240ms. Use a generous ceiling to stay flake-free.
+    assert!(
+        elapsed < Duration::from_millis(440),
+        "expected concurrent gh calls (<440ms), took {elapsed:?}"
+    );
+}

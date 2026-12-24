@@ -546,3 +546,18 @@ fn missing_odd_or_unreadable_origins_are_unknown() {
     assert_eq!(origin_of(&Ok(Remote::Other), &a), Origin::Unknown);
     assert_eq!(origin_of(&Err("git failed".into()), &a), Origin::Unknown);
 }
+
+#[test]
+fn par_map_progress_preserves_order_and_reports_every_completion() {
+    let items: Vec<usize> = (0..12).collect();
+    let seen = std::sync::Mutex::new(Vec::new());
+    let cb = |done: usize, total: usize| {
+        seen.lock().unwrap().push((done, total));
+    };
+    let out = crate::repo::par_map_progress(&items, 4, |x| x * 2, Some(&cb));
+    assert_eq!(out, (0..12).map(|x| x * 2).collect::<Vec<_>>());
+    let mut done_vals: Vec<usize> = seen.lock().unwrap().iter().map(|(d, _)| *d).collect();
+    assert!(seen.lock().unwrap().iter().all(|(_, t)| *t == 12));
+    done_vals.sort_unstable();
+    assert_eq!(done_vals, (1..=12).collect::<Vec<_>>());
+}

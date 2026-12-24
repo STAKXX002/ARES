@@ -59,6 +59,7 @@ fn sandbox_env(t: &TempDir, now_secs: u64) -> Env {
         now_secs,
         gh_program: gh.program,
         stdout_is_tty: false,
+        stderr_is_tty: false,
         no_color: false,
         term_is_dumb: false,
         utf8_locale: false,

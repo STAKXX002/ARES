@@ -113,23 +113,51 @@ pub fn inspect(path: &Path, timeout: Duration) -> RepoReport {
 /// Upper bound on worker threads, whatever the caller asks for.
 pub const MAX_WORKERS: usize = 16;
 
-/// Apply `f` to every item using a bounded number of worker threads.
-///
-/// Results come back in the same order as `items`, so output does not depend
-/// on which worker finished first. Workers pull the next index from a shared
-/// counter, so one slow item does not hold up the others.
+/// Apply `f` to every item using a bounded number of worker threads,
+/// returning results in the same order as `items`.
 pub fn par_map<T, R, F>(items: &[T], max_parallel: usize, f: F) -> Vec<R>
 where
     T: Sync,
     R: Send,
     F: Fn(&T) -> R + Sync,
 {
-    let workers = max_parallel.clamp(1, MAX_WORKERS).min(items.len().max(1));
+    par_map_progress(
+        items,
+        max_parallel,
+        f,
+        None::<&(dyn Fn(usize, usize) + Sync)>,
+    )
+}
+
+/// Like [`par_map`], optionally notifying `on_progress(done, total)` as each
+/// item finishes while still returning results in input order.
+pub fn par_map_progress<T, R, F, P>(
+    items: &[T],
+    max_parallel: usize,
+    f: F,
+    on_progress: Option<&P>,
+) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> R + Sync,
+    P: Fn(usize, usize) + Sync + ?Sized,
+{
+    let total = items.len();
+    let workers = max_parallel.clamp(1, MAX_WORKERS).min(total.max(1));
     if workers == 1 {
-        return items.iter().map(&f).collect();
+        let mut out = Vec::with_capacity(total);
+        for (idx, item) in items.iter().enumerate() {
+            out.push(f(item));
+            if let Some(cb) = on_progress {
+                cb(idx + 1, total);
+            }
+        }
+        return out;
     }
 
     let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
     let mut indexed: Vec<(usize, R)> = thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
@@ -137,10 +165,15 @@ where
                     let mut local = Vec::new();
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
-                        if i >= items.len() {
+                        if i >= total {
                             break;
                         }
-                        local.push((i, f(&items[i])));
+                        let val = f(&items[i]);
+                        let completed = done.fetch_add(1, Ordering::Relaxed) + 1;
+                        if let Some(cb) = on_progress {
+                            cb(completed, total);
+                        }
+                        local.push((i, val));
                     }
                     local
                 })
@@ -239,6 +272,15 @@ pub struct RemoteReport {
     pub path: PathBuf,
     pub name: String,
     pub remote: Result<Remote, String>,
+}
+
+/// Look up the remote of one repository. Never contacts the network.
+pub fn remote_report(path: &Path, timeout: Duration) -> RemoteReport {
+    RemoteReport {
+        path: path.to_path_buf(),
+        name: name_of(path),
+        remote: inspect_remote(path, timeout),
+    }
 }
 
 /// Look up the remote of every repository, in input order.

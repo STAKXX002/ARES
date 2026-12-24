@@ -115,6 +115,7 @@ fn recent_command_is_offline_read_only_and_never_leaks_subjects_to_ai_facts() {
         now_secs: 1_700_001_000,
         gh_program: gh.program.clone(),
         stdout_is_tty: false,
+        stderr_is_tty: false,
         no_color: false,
         term_is_dumb: false,
         utf8_locale: false,
