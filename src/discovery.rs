@@ -30,6 +30,7 @@ pub const DEFAULT_EXCLUDES: &[&str] = &[
     ".rustup",
     ".npm",
     ".local",
+    ".history",
     "snap",
 ];
 

@@ -61,6 +61,7 @@ fn excluded_directories_are_skipped() {
     mk_repo(&t.path().join("keep"));
     mk_repo(&t.path().join("node_modules/pkg"));
     mk_repo(&t.path().join("proj/target/debug/dep"));
+    mk_repo(&t.path().join(".history/snap"));
     let d = discover(&[t.path().to_path_buf()], &Options::default());
     assert_eq!(rel(t.path(), &d.repos), vec!["keep"]);
 }
