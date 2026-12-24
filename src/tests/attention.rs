@@ -221,6 +221,110 @@ fn other_account_clone_ci_is_ignored_in_attention() {
 }
 
 #[test]
+fn uncommitted_details_show_only_nonzero_counts_and_use_uncommitted_label() {
+    let mut mod_only = st();
+    mod_only.unstaged = 13;
+    mod_only.changed_files = 13;
+
+    let mut mod_and_untracked = st();
+    mod_and_untracked.unstaged = 7;
+    mod_and_untracked.untracked = 1;
+    mod_and_untracked.changed_files = 8;
+
+    let r = build(
+        &[
+            rep("alpha", Ok(mod_only)),
+            rep("beta", Ok(mod_and_untracked)),
+        ],
+        None,
+        None,
+    );
+    let rendered = render(&r);
+    assert!(rendered.contains("* uncommitted"), "{rendered}");
+    assert!(!rendered.contains("dirty"), "{rendered}");
+    assert!(rendered.contains("13 modified\n"), "{rendered}");
+    assert!(rendered.contains("7 modified, 1 untracked\n"), "{rendered}");
+    assert!(!rendered.contains("0 staged"), "{rendered}");
+    assert!(!rendered.contains("0 unstaged"), "{rendered}");
+    assert!(!rendered.contains("0 untracked"), "{rendered}");
+
+    // AI payload remains unchanged (includes full staged/unstaged/untracked counts).
+    let facts = r.to_facts(2, None);
+    assert_eq!(
+        facts.facts[0].predicate,
+        "has 13 files uncommitted (0 staged, 13 unstaged, 0 untracked)."
+    );
+}
+
+#[test]
+fn spare_width_shows_full_repo_name_within_80_columns() {
+    let name = "my-very-long-repository-name-here";
+    let mut s = st();
+    s.unstaged = 2;
+    s.changed_files = 2;
+    let r = build(&[rep(name, Ok(s))], None, None);
+    let rendered = render(&r);
+    assert!(rendered.contains(name), "should not truncate:\n{rendered}");
+    for line in rendered.lines() {
+        assert!(line.chars().count() <= 80, "{line:?}");
+    }
+}
+
+#[test]
+fn other_account_clone_skips_behind_only_but_keeps_local_work() {
+    let mut behind_only = st();
+    behind_only.behind = Some(12);
+
+    let mut dirty_and_behind = st();
+    dirty_and_behind.unstaged = 1;
+    dirty_and_behind.changed_files = 1;
+    dirty_and_behind.behind = Some(5);
+
+    let mut unpushed = st();
+    unpushed.ahead = Some(2);
+
+    let mut conflicted = st();
+    conflicted.conflicted = 1;
+    conflicted.changed_files = 1;
+
+    let reports = vec![
+        rep("fork-behind", Ok(behind_only)),
+        rep("fork-dirty", Ok(dirty_and_behind)),
+        rep("fork-unpushed", Ok(unpushed)),
+        rep("fork-conflict", Ok(conflicted)),
+        rep(
+            "mine-behind",
+            Ok({
+                let mut m = st();
+                m.behind = Some(3);
+                m
+            }),
+        ),
+    ];
+    let origins = vec![
+        Origin::Other,
+        Origin::Other,
+        Origin::Other,
+        Origin::Other,
+        Origin::Yours,
+    ];
+    let r = build(&reports, None, Some(&origins));
+    let names: Vec<&str> = r.items.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "fork-conflict",
+            "fork-unpushed",
+            "fork-dirty",
+            "mine-behind"
+        ]
+    );
+    let dirty_item = r.items.iter().find(|i| i.name == "fork-dirty").unwrap();
+    assert!(!dirty_item.local_summary.contains("behind"));
+    assert!(dirty_item.local_summary.contains("1 modified"));
+}
+
+#[test]
 fn attention_question_detection() {
     for yes in [
         "",

@@ -1217,7 +1217,7 @@ fn ask_without_a_model_skips_ollama_and_prints_ranked_list_exit_0() {
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0);
     assert!(out.contains("Needs attention (ranked):"), "{out}");
-    assert!(out.contains("old   * dirty"), "{out}");
+    assert!(out.contains("old   * uncommitted"), "{out}");
     assert!(
         !out.contains("empty"),
         "quiet/empty repos are not attention items: {out}"
@@ -1240,7 +1240,7 @@ fn which_repos_need_attention_uses_attention_path() {
     );
     assert_eq!(c, 0, "{err}");
     assert!(out.contains("Needs attention (ranked):"), "{out}");
-    assert!(out.contains("old   * dirty"), "{out}");
+    assert!(out.contains("old   * uncommitted"), "{out}");
     assert!(!out.contains("empty"), "quiet repos excluded: {out}");
     assert!(err.is_empty(), "{err}");
 }
@@ -1251,7 +1251,7 @@ fn ask_explain_without_a_model_prints_ranked_list_and_exits_1() {
     let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 1);
     assert!(out.contains("Needs attention (ranked):"), "{out}");
-    assert!(out.contains("old   * dirty"), "{out}");
+    assert!(out.contains("old   * uncommitted"), "{out}");
     assert!(err.contains("no model is chosen"));
     assert!(err.contains("--model NAME"));
     assert!(err.contains("ollama list"));
@@ -1749,7 +1749,7 @@ fn a_garbage_reply_falls_back_to_the_ranked_attention_list() {
     let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0);
     assert!(out.starts_with("Needs attention (ranked):\n"), "{out}");
-    assert!(out.contains("old   * dirty"), "{out}");
+    assert!(out.contains("old   * uncommitted"), "{out}");
     assert!(!out.contains("quiet for"), "{out}");
     assert!(!out.contains("Answered by"));
     assert!(
@@ -1901,7 +1901,7 @@ fn ollama_not_running_is_an_error_with_a_way_forward() {
     let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 1);
     assert!(out.contains("Needs attention (ranked):"), "{out}");
-    assert!(out.contains("old   * dirty"), "{out}");
+    assert!(out.contains("old   * uncommitted"), "{out}");
     assert!(
         err.contains(&format!("Ollama is not running on 127.0.0.1:{port}")),
         "{err}"
@@ -1919,7 +1919,7 @@ fn a_model_that_is_not_installed_says_how_to_pull_it() {
     let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 1);
     assert!(out.contains("Needs attention (ranked):"), "{out}");
-    assert!(out.contains("old   * dirty"), "{out}");
+    assert!(out.contains("old   * uncommitted"), "{out}");
     assert!(err.contains("ollama pull qwen2.5:1.5b"), "{err}");
 }
 

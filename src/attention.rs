@@ -50,7 +50,7 @@ impl Priority {
             Priority::Conflicted => "conflict",
             Priority::FailingCi => "failing",
             Priority::Unpushed => "unpushed",
-            Priority::Uncommitted => "dirty",
+            Priority::Uncommitted => "uncommitted",
             Priority::Behind => "behind",
         }
     }
@@ -201,7 +201,11 @@ pub fn build(
         let failing_ci_count = usize::from(default_ci_failing) + other_ci_failures.len();
         let unpushed = state.ahead.unwrap_or(0) as usize;
         let uncommitted = state.changed_files;
-        let behind = state.behind.unwrap_or(0) as usize;
+        let behind = if is_other_account {
+            0
+        } else {
+            state.behind.unwrap_or(0) as usize
+        };
 
         let (priority, severity) = if conflicted > 0 {
             (Priority::Conflicted, conflicted)
@@ -273,13 +277,21 @@ pub fn build(
             ));
         }
         if uncommitted > 0 {
-            local_parts.push(format!(
-                "{} ({} staged, {} unstaged, {} untracked)",
-                plural(uncommitted, "uncommitted file", "uncommitted files"),
-                state.staged,
-                state.unstaged,
-                state.untracked
-            ));
+            let mut counts: Vec<String> = Vec::new();
+            if state.staged > 0 {
+                counts.push(format!("{} staged", state.staged));
+            }
+            if state.unstaged > 0 {
+                counts.push(format!("{} modified", state.unstaged));
+            }
+            if state.untracked > 0 {
+                counts.push(format!("{} untracked", state.untracked));
+            }
+            if !counts.is_empty() {
+                local_parts.push(counts.join(", "));
+            } else {
+                local_parts.push(plural(uncommitted, "uncommitted file", "uncommitted files"));
+            }
             safe_parts.push(format!(
                 "has {} uncommitted ({} staged, {} unstaged, {} untracked)",
                 plural(uncommitted, "file", "files"),
@@ -405,13 +417,6 @@ pub fn render_styled(report: &AttentionReport, style: Style) -> String {
         out.push_str("No readable repositories need attention.\n");
     } else {
         let num_w = report.items.len().to_string().len().max(1);
-        let repo_w = report
-            .items
-            .iter()
-            .map(|i| clean_terminal(&i.name, '?').chars().count())
-            .max()
-            .unwrap_or(0)
-            .clamp(4, MAX_REPO_COL);
         let type_w = report
             .items
             .iter()
@@ -423,10 +428,33 @@ pub fn render_styled(report: &AttentionReport, style: Style) -> String {
             .unwrap_or(0)
             .max(4);
         // Layout: "  " + # + "  " + REPO + "  " + TYPE + "  " + DETAILS
-        let prefix_w = 2 + num_w + 2 + repo_w + 2 + type_w + 2;
-        let details_w = ATTENTION_MAX_COLS
-            .saturating_sub(prefix_w)
-            .max(MIN_DETAILS_COL);
+        let fixed_w = 2 + num_w + 2 + 2 + type_w + 2;
+        let avail = ATTENTION_MAX_COLS.saturating_sub(fixed_w);
+        let needed_repo = report
+            .items
+            .iter()
+            .map(|i| clean_terminal(&i.name, '?').chars().count())
+            .max()
+            .unwrap_or(0)
+            .max(4);
+        let needed_details = report
+            .items
+            .iter()
+            .map(|i| clean_terminal(&i.local_summary, '?').chars().count())
+            .max()
+            .unwrap_or(0)
+            .max("DETAILS".len());
+        let repo_w = if needed_repo + needed_details <= avail {
+            needed_repo
+        } else {
+            let max_with_min_details = avail.saturating_sub(MIN_DETAILS_COL).max(MAX_REPO_COL);
+            needed_repo
+                .min(max_with_min_details)
+                .min(avail.saturating_sub("DETAILS".len()))
+                .max(4)
+        };
+        let prefix_w = fixed_w + repo_w;
+        let details_w = ATTENTION_MAX_COLS.saturating_sub(prefix_w).max(7);
         let cont_indent = " ".repeat(prefix_w);
 
         out.push_str("Needs attention (ranked):\n\n");
