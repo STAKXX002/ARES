@@ -1227,6 +1227,25 @@ fn ask_without_a_model_skips_ollama_and_prints_ranked_list_exit_0() {
 }
 
 #[test]
+fn which_repos_need_attention_uses_attention_path() {
+    let s = stale_sandbox();
+    let (c, out, err) = go(
+        &[
+            "ask",
+            "which repos need attention?",
+            "--root",
+            &code_arg(&s),
+        ],
+        &s.env(),
+    );
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Needs attention (ranked):"), "{out}");
+    assert!(out.contains("old   * dirty"), "{out}");
+    assert!(!out.contains("empty"), "quiet repos excluded: {out}");
+    assert!(err.is_empty(), "{err}");
+}
+
+#[test]
 fn ask_explain_without_a_model_prints_ranked_list_and_exits_1() {
     let s = stale_sandbox();
     let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());

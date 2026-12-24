@@ -302,9 +302,12 @@ fn statements_without_citations_may_only_be_general() {
 #[test]
 fn names_inside_longer_words_do_not_count_as_mentions() {
     // "ARES" appears inside SQUARES, but not as a word of its own.
-    assert_eq!(
-        verdict("SQUARES are quiet, as the facts say.", &["F5"]),
-        Verdict::Verified
+    // Because F5 is a repo fact (ARES), naming only SQUARES is rejected for
+    // failing to name a repository.
+    let v = verdict("SQUARES are quiet, as the facts say.", &["F5"]);
+    assert!(
+        rejected(&v).contains("without naming a repository"),
+        "{v:?}"
     );
     assert_eq!(
         verdict("The word SQUARES is not a repository.", &[]),
@@ -479,4 +482,91 @@ fn the_wrong_repository_is_reported_before_a_number_mismatch() {
     // Both are wrong here; the repository is the more useful thing to say.
     let v = verdict("ARES has 999 files uncommitted.", &["F3"]);
     assert!(rejected(&v).contains("ARES"), "{v:?}");
+}
+
+#[test]
+fn rejects_statements_citing_repo_facts_without_naming_a_repo() {
+    let v = verdict("Has 1 file uncommitted.", &["F3"]);
+    assert!(
+        rejected(&v).contains("without naming a repository"),
+        "{v:?}"
+    );
+    let v2 = verdict("A repository is quiet.", &["F5"]);
+    assert!(
+        rejected(&v2).contains("without naming a repository"),
+        "{v2:?}"
+    );
+    // Summary facts (no subject repo) still verify without a repo name.
+    assert_eq!(
+        verdict("3 repositories were scanned.", &["F1"]),
+        Verdict::Verified
+    );
+}
+
+#[test]
+fn rejects_statements_whose_cited_fact_kinds_do_not_match_their_claim() {
+    // F3 = StakOS uncommitted (1 file); F5 = ARES quiet (109 days).
+    let bad_claims = [
+        ("StakOS has failing CI.", &["F3"][..], "failing CI"),
+        ("StakOS has unpushed commits.", &["F3"][..], "unpushed"),
+        ("StakOS has conflicted files.", &["F3"][..], "conflicts"),
+        ("StakOS is behind upstream.", &["F3"][..], "behind"),
+        ("StakOS is quiet.", &["F3"][..], "quiet"),
+        (
+            "StakOS has open pull requests.",
+            &["F3"][..],
+            "pull requests",
+        ),
+        ("StakOS has open issues.", &["F3"][..], "open issues"),
+        ("StakOS is unreadable.", &["F3"][..], "unreadable"),
+        ("StakOS is on a detached HEAD.", &["F3"][..], "detached"),
+        (
+            "StakOS has unread notifications.",
+            &["F3"][..],
+            "notifications",
+        ),
+        ("StakOS has diverged.", &["F3"][..], "branch sync"),
+        ("StakOS is an empty repository.", &["F3"][..], "no commits"),
+        ("StakOS has uncommitted files.", &["F5"][..], "uncommitted"),
+        ("StakOS is dirty.", &["F5"][..], "uncommitted"),
+    ];
+    for (text, cites, want) in bad_claims {
+        let v = verdict(text, cites);
+        let reason = rejected(&v);
+        assert!(
+            reason.contains(want),
+            "{text:?} citing {cites:?}: expected rejection mentioning {want:?}, got {v:?}"
+        );
+    }
+
+    assert_eq!(
+        verdict("StakOS has 3 files uncommitted.", &["F3"]),
+        Verdict::Verified
+    );
+    assert_eq!(
+        verdict("StakOS has been quiet for 108 days.", &["F5"]),
+        Verdict::Verified
+    );
+
+    // Combined attention fact allows claims matching any clause in its predicate.
+    let combined = crate::facts::Facts {
+        names: vec!["app".into()],
+        facts: vec![crate::facts::Fact {
+            id: 1,
+            kind: crate::facts::Kind::Conflicted,
+            subject: Some(0),
+            predicate:
+                "has 1 conflicted file; has 2 uncommitted (0 staged, 2 unstaged, 0 untracked)."
+                    .into(),
+        }],
+        omitted: 0,
+    };
+    let parsed = parse(
+        r#"{"statements":[{"cites":["F1"],"text":"app has 1 conflicted file and 2 uncommitted files."}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        check(&parsed, &combined, false)[0].verdict,
+        Verdict::Verified
+    );
 }

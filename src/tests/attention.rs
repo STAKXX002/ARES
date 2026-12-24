@@ -222,9 +222,41 @@ fn other_account_clone_ci_is_ignored_in_attention() {
 
 #[test]
 fn attention_question_detection() {
-    assert!(is_attention_question(""));
-    assert!(is_attention_question("   "));
-    assert!(is_attention_question("What needs my attention?"));
-    assert!(is_attention_question("what needs attention right now"));
-    assert!(!is_attention_question("Which projects are neglected?"));
+    for yes in [
+        "",
+        "   ",
+        "What needs my attention?",
+        "what needs attention",
+        "what needs attention?",
+        "what needs attention right now",
+        "what needs my attention today?",
+        "which repos need attention?",
+        "which repos need attention",
+        "which repo needs attention?",
+        "which repositories need attention?",
+        "which projects need attention?",
+        "which projects need my attention",
+        "what repos need attention?",
+        "what repo needs attention",
+        "what projects need attention?",
+        "which repos need attention now",
+        "needs attention",
+        "need attention?",
+    ] {
+        assert!(is_attention_question(yes), "expected match for {yes:?}");
+    }
+
+    for no in [
+        "which repos are neglected?",
+        "Which projects are neglected?",
+        "which repos have failing CI?",
+        "which projects have unpushed commits?",
+        "are any repos dirty?",
+        "why does alpha need attention?",
+        "does alpha need attention?",
+        "how many repos need attention?",
+        "what does my attention cost?",
+    ] {
+        assert!(!is_attention_question(no), "unexpected match for {no:?}");
+    }
 }

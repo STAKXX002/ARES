@@ -119,14 +119,45 @@ fn unique_names(reports: &[RepoReport]) -> Vec<String> {
         .collect()
 }
 
-/// True for the default empty question or explicit "what needs attention" queries.
+/// True for the default empty question or common "what needs attention" phrasings
+/// (e.g. `which/what [repo/repos/repository/repositories/project/projects] need/needs [my] attention [right now/now/today][?]`),
+/// without matching unrelated questions such as `"which repos are neglected?"`.
 pub fn is_attention_question(raw: &str) -> bool {
-    let q = clean_terminal(raw, ' ')
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let cleaned = clean_terminal(raw, ' ')
+        .trim()
+        .trim_end_matches(['?', '.', '!'])
         .to_ascii_lowercase();
-    q.is_empty() || q.contains("needs attention") || q.contains("needs my attention")
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.is_empty() {
+        return true;
+    }
+
+    let mut w = words.as_slice();
+    if let Some(rest) = w.strip_suffix(&["right", "now"]) {
+        w = rest;
+    } else if let Some(rest) = w.strip_suffix(&["now"]) {
+        w = rest;
+    } else if let Some(rest) = w.strip_suffix(&["today"]) {
+        w = rest;
+    }
+
+    let rest = match w {
+        ["which" | "what", noun, rest @ ..]
+            if matches!(
+                *noun,
+                "repo" | "repos" | "repository" | "repositories" | "project" | "projects"
+            ) =>
+        {
+            rest
+        }
+        ["which" | "what", rest @ ..] => rest,
+        other => other,
+    };
+
+    matches!(
+        rest,
+        ["need" | "needs", "attention"] | ["need" | "needs", "my", "attention"]
+    )
 }
 
 /// Build the deterministically ranked attention report.

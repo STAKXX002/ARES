@@ -15,7 +15,7 @@
 //! reading of the facts, so shown statements are labelled with their sources
 //! and the original facts remain available.
 
-use crate::facts::Facts;
+use crate::facts::{Fact, Facts, Kind};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -243,12 +243,153 @@ fn verdict_for(s: &Statement, facts: &Facts, names: &[String]) -> Verdict {
             names[i]
         ));
     }
+    if !covered.is_empty() && named.is_empty() {
+        return Verdict::Rejected("cited repository facts without naming a repository".to_string());
+    }
     if let Some(n) = numbers.iter().find(|n| !allowed.contains(*n)) {
         return Verdict::Rejected(format!(
             "mentioned the number {n}, which is not in the cited facts"
         ));
     }
+    if let Some(label) = mismatched_claim(&s.text, &cited) {
+        return Verdict::Rejected(format!(
+            "claimed {label}, which does not match the cited facts"
+        ));
+    }
     Verdict::Verified
+}
+
+/// True when `word` appears in lowercased `text` as a whole word.
+fn has_word(lower_text: &str, word: &str) -> bool {
+    !whole_word_spans(lower_text, word).is_empty()
+}
+
+/// True when any phrase in `phrases` appears in `lower_text` (single words
+/// match on word boundaries; multi-word phrases match as substrings).
+fn has_any(lower_text: &str, phrases: &[&str]) -> bool {
+    phrases.iter().any(|p| {
+        if p.contains(' ') {
+            lower_text.contains(p)
+        } else {
+            has_word(lower_text, p)
+        }
+    })
+}
+
+fn fact_matches(f: &Fact, kinds: &[Kind], pred_phrases: &[&str]) -> bool {
+    if kinds.contains(&f.kind) {
+        return true;
+    }
+    let pred = f.predicate.to_ascii_lowercase();
+    has_any(&pred, pred_phrases)
+}
+
+/// Return a short label if the statement asserts a specific issue category
+/// that none of its cited facts support.
+fn mismatched_claim(text: &str, cited: &[&Fact]) -> Option<&'static str> {
+    let low = text.to_ascii_lowercase();
+
+    type ClaimRule<'a> = (&'a str, &'a [&'a str], &'a [Kind], &'a [&'a str]);
+    let rules: &[ClaimRule<'_>] = &[
+        (
+            "conflicts",
+            &["conflicted", "conflict", "conflicts"],
+            &[Kind::Conflicted],
+            &["conflicted"],
+        ),
+        (
+            "failing CI",
+            &[
+                "failing ci",
+                "ci failing",
+                "ci failed",
+                "ci run is failing",
+                "ci failure",
+                "broken ci",
+            ],
+            &[Kind::FailingCi],
+            &[
+                "ci run on the default branch is failing",
+                "failing latest ci",
+            ],
+        ),
+        (
+            "unpushed commits",
+            &["unpushed", "not yet pushed", "not pushed"],
+            &[Kind::Unpushed],
+            &["not yet pushed"],
+        ),
+        (
+            "uncommitted changes",
+            &["uncommitted", "dirty", "staged", "unstaged", "untracked"],
+            &[Kind::Uncommitted, Kind::DirtyFor],
+            &["uncommitted", "dirty", "staged", "unstaged", "untracked"],
+        ),
+        ("behind upstream", &["behind"], &[Kind::Behind], &["behind"]),
+        (
+            "quiet or stale status",
+            &[
+                "quiet",
+                "stale",
+                "inactive",
+                "no commit in",
+                "no commits for",
+            ],
+            &[Kind::Quiet],
+            &["quiet"],
+        ),
+        (
+            "open pull requests",
+            &["pull request", "pull requests", "pr", "prs"],
+            &[Kind::OpenPrs],
+            &["pull request"],
+        ),
+        (
+            "open issues",
+            &["open issue", "open issues"],
+            &[Kind::OpenIssues],
+            &["issues open", "issue open"],
+        ),
+        (
+            "unreadable status",
+            &["unreadable", "could not be read"],
+            &[Kind::Unreadable],
+            &["could not be read"],
+        ),
+        (
+            "detached HEAD",
+            &["detached"],
+            &[Kind::Detached],
+            &["detached"],
+        ),
+        (
+            "unread notifications",
+            &["notification", "notifications"],
+            &[Kind::UnreadNotifications],
+            &["notification"],
+        ),
+        (
+            "branch sync or fetch needed",
+            &["diverged", "not fetched", "fetch needed"],
+            &[Kind::FetchNeeded],
+            &["diverged", "not fetched"],
+        ),
+        (
+            "no commits yet",
+            &["no commits yet", "empty repository"],
+            &[Kind::NoCommits],
+            &["no commits yet", "empty repository"],
+        ),
+    ];
+
+    for (label, claim_phrases, kinds, pred_phrases) in rules {
+        if has_any(&low, claim_phrases)
+            && !cited.iter().any(|f| fact_matches(f, kinds, pred_phrases))
+        {
+            return Some(*label);
+        }
+    }
+    None
 }
 
 /// Replace `R1`, `R2`, ... with the real names, for display on this machine.
