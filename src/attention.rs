@@ -16,6 +16,7 @@ use crate::facts::{Fact, Facts, Kind, MAX_FACTS};
 use crate::gh::activity::{Activity, CiState};
 use crate::redact::clean_terminal;
 use crate::repo::{Origin, RepoReport};
+use crate::style::{pad_right, wrap_lines, Role, Style, Symbol};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -34,12 +35,22 @@ pub enum Priority {
 }
 
 impl Priority {
-    pub fn label(self) -> &'static str {
+    pub fn symbol(self) -> Symbol {
         match self {
-            Priority::Conflicted => "conflicted",
-            Priority::FailingCi => "failing CI",
+            Priority::Conflicted => Symbol::Conflict,
+            Priority::FailingCi => Symbol::FailingCi,
+            Priority::Unpushed => Symbol::Unpushed,
+            Priority::Uncommitted => Symbol::Uncommitted,
+            Priority::Behind => Symbol::Behind,
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Priority::Conflicted => "conflict",
+            Priority::FailingCi => "failing",
             Priority::Unpushed => "unpushed",
-            Priority::Uncommitted => "uncommitted",
+            Priority::Uncommitted => "dirty",
             Priority::Behind => "behind",
         }
     }
@@ -332,9 +343,28 @@ impl AttentionReport {
     }
 }
 
-/// Render the ranked attention list for direct terminal output (including when
-/// Ollama is unavailable or no model is configured).
-pub fn render(report: &AttentionReport) -> String {
+const ATTENTION_MAX_COLS: usize = 80;
+const MAX_REPO_COL: usize = 18;
+const MIN_DETAILS_COL: usize = 20;
+
+fn truncate_plain(s: &str, max_chars: usize, unicode: bool) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars {
+        return s.to_string();
+    }
+    let ellipsis = if unicode { "…" } else { "..." };
+    let elen = ellipsis.chars().count();
+    if max_chars <= elen {
+        return chars.into_iter().take(max_chars).collect();
+    }
+    let mut out: String = chars.into_iter().take(max_chars - elen).collect();
+    out.push_str(ellipsis);
+    out
+}
+
+/// Render the ranked attention list as an aligned table fitting in 80 columns,
+/// wrapping long details onto indented continuation lines.
+pub fn render_styled(report: &AttentionReport, style: Style) -> String {
     if report.items.is_empty() && report.unreadable.is_empty() {
         return "Nothing needs attention right now.\n".to_string();
     }
@@ -343,15 +373,54 @@ pub fn render(report: &AttentionReport) -> String {
     if report.items.is_empty() {
         out.push_str("No readable repositories need attention.\n");
     } else {
-        out.push_str("Needs attention (ranked):\n");
+        let num_w = report.items.len().to_string().len().max(1);
+        let repo_w = report
+            .items
+            .iter()
+            .map(|i| clean_terminal(&i.name, '?').chars().count())
+            .max()
+            .unwrap_or(0)
+            .clamp(4, MAX_REPO_COL);
+        let type_w = report
+            .items
+            .iter()
+            .map(|i| {
+                let g = i.priority.symbol().as_str(style.unicode);
+                format!("{g} {}", i.priority.short_label()).chars().count()
+            })
+            .max()
+            .unwrap_or(0)
+            .max(4);
+        // Layout: "  " + # + "  " + REPO + "  " + TYPE + "  " + DETAILS
+        let prefix_w = 2 + num_w + 2 + repo_w + 2 + type_w + 2;
+        let details_w = ATTENTION_MAX_COLS
+            .saturating_sub(prefix_w)
+            .max(MIN_DETAILS_COL);
+        let cont_indent = " ".repeat(prefix_w);
+
+        out.push_str("Needs attention (ranked):\n\n");
+        let header = format!(
+            "  {}  {}  {}  DETAILS\n",
+            pad_right("#", num_w),
+            pad_right("REPO", repo_w),
+            pad_right("TYPE", type_w),
+        );
+        out.push_str(&style.paint(&header, Role::Dim));
+
         for (i, item) in report.items.iter().enumerate() {
+            let num = pad_right(&(i + 1).to_string(), num_w);
+            let safe_name = truncate_plain(&clean_terminal(&item.name, '?'), repo_w, style.unicode);
+            let repo_cell = pad_right(&safe_name, repo_w);
+            let type_cell =
+                style.badge_padded(item.priority.symbol(), item.priority.short_label(), type_w);
+            let wrapped = wrap_lines(&item.local_summary, details_w);
             out.push_str(&format!(
-                "  {}. {} [{}] - {}\n",
-                i + 1,
-                clean_terminal(&item.name, '?'),
-                item.priority.label(),
-                clean_terminal(&item.local_summary, '?')
+                "  {num}  {repo_cell}  {type_cell}  {}\n",
+                wrapped[0]
             ));
+            for line in &wrapped[1..] {
+                out.push_str(&format!("{cont_indent}{line}\n"));
+            }
         }
     }
     if !report.unreadable.is_empty() {
@@ -360,8 +429,16 @@ pub fn render(report: &AttentionReport) -> String {
         }
         out.push_str("Unreadable:\n");
         for name in &report.unreadable {
-            out.push_str(&format!("  {}\n", clean_terminal(name, '?')));
+            let safe = style.paint_untrusted(name, Role::RedBold);
+            let glyph = style.badge(Symbol::Error, "");
+            out.push_str(&format!("  {glyph} {safe}\n"));
         }
     }
     out
+}
+
+/// Render the ranked attention list using plain ASCII (convenience for tests).
+#[cfg(test)]
+pub fn render(report: &AttentionReport) -> String {
+    render_styled(report, Style::plain())
 }

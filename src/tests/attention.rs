@@ -106,14 +106,17 @@ fn ranks_conflicted_ci_unpushed_uncommitted_behind_and_separates_unreadable() {
     );
     assert_eq!(r.unreadable, vec!["broken-r".to_string()]);
 
-    // Local render shows branch and workflow names.
+    // Local render shows branch and workflow names in the aligned table.
     let rendered = render(&r);
     assert!(
         rendered.contains("CI failing on main (SECRET_WF)"),
         "{rendered}"
     );
     assert!(rendered.contains("SECRET_BRANCH (OTHER_WF)"), "{rendered}");
-    assert!(rendered.contains("Unreadable:\n  broken-r\n"), "{rendered}");
+    assert!(
+        rendered.contains("Unreadable:\n  ERR broken-r\n"),
+        "{rendered}"
+    );
 
     // AI payload facts omit branch and workflow names completely.
     let facts = r.to_facts(reports.len(), None);
@@ -131,6 +134,79 @@ fn ranks_conflicted_ci_unpushed_uncommitted_behind_and_separates_unreadable() {
         payload_text.contains("1 non-default branch with failing latest CI"),
         "{payload_text}"
     );
+}
+
+#[test]
+fn attention_table_fits_in_80_columns_and_wraps_long_details() {
+    let reports = vec![rep("very-long-repository-name-exceeding-column", Ok(st()))];
+    let online = vec![Some(Ok(failing_activity(
+        "main",
+        "Primary Build Workflow",
+        vec![
+            FailingBranch {
+                branch: "feature/really-long-branch-one".into(),
+                workflows: vec!["integration-tests".into(), "clippy-lint".into()],
+            },
+            FailingBranch {
+                branch: "feature/really-long-branch-two".into(),
+                workflows: vec!["end-to-end-suite".into()],
+            },
+        ],
+    )))];
+    let r = build(&reports, Some(&online), None);
+
+    let plain = crate::attention::render_styled(&r, crate::style::Style::plain());
+    let color = crate::attention::render_styled(
+        &r,
+        crate::style::Style::from_flags(true, false, false, true),
+    );
+    let no_color = crate::attention::render_styled(
+        &r,
+        crate::style::Style::from_flags(true, true, false, true),
+    );
+
+    for (label, text) in [
+        ("plain", &plain),
+        ("color", &color),
+        ("no_color", &no_color),
+    ] {
+        for line in text.lines() {
+            let visible = crate::style::strip_ansi(line).chars().count();
+            assert!(
+                visible <= 80,
+                "{label} line exceeded 80 cols ({visible}): {line:?}"
+            );
+        }
+    }
+    assert!(
+        plain.lines().count() > 5,
+        "expected wrapped continuation lines:\n{plain}"
+    );
+    assert!(
+        !no_color.contains('\x1b'),
+        "NO_COLOR must emit zero ANSI escapes"
+    );
+    assert!(
+        no_color.contains('✖'),
+        "NO_COLOR must keep Unicode symbols on UTF-8 TTY"
+    );
+    assert!(
+        color.contains("\x1b["),
+        "color mode must emit ANSI SGR codes"
+    );
+}
+
+#[test]
+fn attention_render_sanitizes_hostile_names_before_coloring() {
+    let hostile = "bad\x1b[31m\u{202e}repo";
+    let reports = vec![rep(hostile, Err("denied".into()))];
+    let r = build(&reports, None, None);
+    let out = crate::attention::render_styled(
+        &r,
+        crate::style::Style::from_flags(true, false, false, true),
+    );
+    assert!(!out.contains('\u{202e}'), "{out:?}");
+    assert!(out.contains("bad?[31m?repo"), "{out:?}");
 }
 
 #[test]

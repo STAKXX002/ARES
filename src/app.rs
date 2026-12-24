@@ -43,9 +43,15 @@ pub struct Env {
     pub now_secs: u64,
     /// The GitHub CLI program. Always `gh` in real use; tests substitute a fake.
     pub gh_program: PathBuf,
-    /// Whether standard output is a terminal, where answers can be shown with
-    /// a typing effect.
+    /// Whether standard output is a terminal, where colors, Unicode symbols,
+    /// and typing animations may be used.
     pub stdout_is_tty: bool,
+    /// Whether `NO_COLOR` is set to a non-empty value (disables color only).
+    pub no_color: bool,
+    /// Whether `TERM` is `"dumb"`.
+    pub term_is_dumb: bool,
+    /// Whether the active locale supports UTF-8.
+    pub utf8_locale: bool,
 }
 
 impl Env {
@@ -56,12 +62,24 @@ impl Env {
             xdg_data_home: env::var("XDG_DATA_HOME").ok(),
             cwd: env::current_dir().unwrap_or_else(|_| PathBuf::from("/")),
             stdout_is_tty: std::io::IsTerminal::is_terminal(&std::io::stdout()),
+            no_color: env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()),
+            term_is_dumb: env::var("TERM").is_ok_and(|t| t == "dumb"),
+            utf8_locale: crate::style::env_is_utf8(),
             gh_program: PathBuf::from("gh"),
             now_secs: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
         }
+    }
+
+    pub fn style(&self) -> crate::style::Style {
+        crate::style::Style::from_flags(
+            self.stdout_is_tty,
+            self.no_color,
+            self.term_is_dumb,
+            self.utf8_locale,
+        )
     }
 }
 
@@ -328,7 +346,11 @@ fn cmd_repos(
         day: env.now_secs / 86_400,
         dirty_only: args.dirty_only,
     };
-    let _ = write!(out, "{}", render::repos(&scan.reports, &scan.errors, &opts));
+    let _ = write!(
+        out,
+        "{}",
+        render::repos_styled(&scan.reports, &scan.errors, &opts, env.style())
+    );
     0
 }
 
@@ -753,7 +775,11 @@ fn cmd_github(
     let reports = repo::remote_reports(&p.found.repos, p.cfg.git_timeout(), p.cfg.git.max_parallel);
 
     if !args.online {
-        let _ = write!(out, "{}", render::github(&reports, &p.found.errors));
+        let _ = write!(
+            out,
+            "{}",
+            render::github_styled(&reports, &p.found.errors, env.style())
+        );
         return 0;
     }
 
@@ -761,7 +787,13 @@ fn cmd_github(
     let _ = write!(
         out,
         "{}",
-        render::github_online(&reports, &online, &p.found.errors, env.now_secs)
+        render::github_online_styled(
+            &reports,
+            &online,
+            &p.found.errors,
+            env.now_secs,
+            env.style()
+        )
     );
     let mut attempted = 0usize;
     let mut failed = 0usize;
@@ -977,7 +1009,11 @@ fn cmd_ask(
             err,
             "`ollama list` shows the models installed on this machine."
         );
-        let _ = write!(out, "{}", attention::render(&attn_report));
+        let _ = write!(
+            out,
+            "{}",
+            attention::render_styled(&attn_report, env.style())
+        );
         return 1;
     }
 
@@ -990,7 +1026,11 @@ fn cmd_ask(
         Ok(o) => o,
         Err(e) => {
             let _ = writeln!(err, "ares: {e}");
-            let _ = write!(out, "{}", attention::render(&attn_report));
+            let _ = write!(
+                out,
+                "{}",
+                attention::render_styled(&attn_report, env.style())
+            );
             return 1;
         }
     };
@@ -1069,7 +1109,11 @@ fn cmd_ask(
             }
             let _ = writeln!(err, "ares: showing the measured facts instead.");
             if is_attn {
-                let _ = write!(out, "{}", attention::render(&attn_report));
+                let _ = write!(
+                    out,
+                    "{}",
+                    attention::render_styled(&attn_report, env.style())
+                );
             } else {
                 let _ = write!(out, "{}", ai_ask::render_facts(&facts));
             }
@@ -1081,7 +1125,11 @@ fn cmd_ask(
                 err,
                 "Without a model, `ares status` and `ares stale` show the same measured facts."
             );
-            let _ = write!(out, "{}", attention::render(&attn_report));
+            let _ = write!(
+                out,
+                "{}",
+                attention::render_styled(&attn_report, env.style())
+            );
             1
         }
     }

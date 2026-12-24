@@ -584,6 +584,9 @@ fn completions_and_man_only_print_to_stdout_and_touch_nothing_on_disk() {
         now_secs: 1_700_000_000,
         gh_program: gh.program.clone(),
         stdout_is_tty: false,
+        no_color: false,
+        term_is_dumb: false,
+        utf8_locale: false,
     };
 
     for cmd_args in [

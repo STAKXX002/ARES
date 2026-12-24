@@ -41,6 +41,9 @@ impl Sandbox {
     fn env(&self) -> Env {
         Env {
             stdout_is_tty: false,
+            no_color: false,
+            term_is_dumb: false,
+            utf8_locale: false,
             home: Some(self.home()),
             xdg_config_home: Some(self.xdg().to_string_lossy().into_owned()),
             xdg_data_home: Some(self.root.path().join("data").to_string_lossy().into_owned()),
@@ -306,7 +309,7 @@ fn unreadable_repo_is_reported_without_aborting_the_scan() {
     assert_eq!(c, 0);
     assert!(out.contains("good"));
     assert!(out.contains("fake"));
-    assert!(out.contains("ERROR"));
+    assert!(out.contains("ERR"), "{out}");
     assert!(out.contains("1 could not be read."));
 }
 
@@ -731,8 +734,8 @@ fn github_reports_an_unreadable_repository_without_aborting() {
     fs::create_dir_all(s.code().join("fake/.git")).unwrap();
     let (c, out, _) = go(&["github", &code_arg(&s)], &s.env());
     assert_eq!(c, 0);
-    assert!(out.contains("good  o/good"));
-    assert!(out.contains("fake  ERROR"));
+    assert!(out.contains("  good  o/good"), "{out}");
+    assert!(out.contains("  fake  ERR"), "{out}");
     assert!(out.contains("1 could not be read."));
 }
 
@@ -791,9 +794,9 @@ fn online_reports_activity_for_github_repositories_only() {
         out.contains("Checked 1 on GitHub: 1 with failing CI, 1 with open pull requests."),
         "{out}"
     );
-    assert!(out.contains("a  o/a  2 open PRs, 3 open issues, CI failing on main (CI), main never fetched, pushed 324 days ago"), "{out}");
-    assert!(out.contains("b  (another remote)"));
-    assert!(out.contains("c  (no remote)"));
+    assert!(out.contains("  a     o/a     2 open PRs, 3 open issues, [CI] CI failing on main (CI), main never fetched, pushed 324 days ago"), "{out}");
+    assert!(out.contains("  b     (another remote)"));
+    assert!(out.contains("  c     (no remote)"));
 
     // Only the one GitHub repository was ever asked about, with three GETs.
     let calls = gh.calls();
@@ -822,7 +825,7 @@ fn without_online_gh_is_never_started() {
     let (s, gh) = online_sandbox();
     let (c, out, _) = go(&["github", &code_arg(&s)], &with_gh(&s, &gh));
     assert_eq!(c, 0);
-    assert!(out.contains("a  o/a"));
+    assert!(out.contains("  a     o/a"), "{out}");
     assert!(!out.contains("open PRs"));
     assert!(
         gh.calls().is_empty(),
@@ -849,7 +852,7 @@ fn a_missing_gh_is_explained_once_and_the_listing_still_works() {
     assert_eq!(c, 1);
     assert_eq!(out.matches("is it installed").count(), 1, "{out}");
     assert!(out.contains("GitHub could not be queried:"));
-    assert!(out.contains("a  o/a"));
+    assert!(out.contains("  a     o/a"), "{out}");
 }
 
 #[test]
@@ -909,11 +912,11 @@ fn one_repository_failing_does_not_hide_the_others() {
     assert_eq!(c, 0);
     assert!(out.contains("Checked 2 on GitHub: 0 with failing CI, 0 with open pull requests, 1 could not be checked."), "{out}");
     assert!(
-        out.contains("good  o/good  0 open PRs, 1 open issue, no CI runs"),
+        out.contains("  good  o/good  0 open PRs, 1 open issue, no CI runs"),
         "{out}"
     );
     assert!(
-        out.contains("gone  o/gone  ERROR: gh: Not Found (HTTP 404)"),
+        out.contains("  gone  o/gone  ERR gh: Not Found (HTTP 404)"),
         "{out}"
     );
 }
@@ -1214,7 +1217,7 @@ fn ask_without_a_model_prints_ranked_list_and_exits_1() {
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 1);
     assert!(out.contains("Needs attention (ranked):"), "{out}");
-    assert!(out.contains("old [uncommitted]"), "{out}");
+    assert!(out.contains("old   * dirty"), "{out}");
     assert!(
         !out.contains("empty"),
         "quiet/empty repos are not attention items: {out}"
@@ -1664,7 +1667,7 @@ fn a_garbage_reply_falls_back_to_the_ranked_attention_list() {
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0);
     assert!(out.starts_with("Needs attention (ranked):\n"), "{out}");
-    assert!(out.contains("old [uncommitted]"), "{out}");
+    assert!(out.contains("old   * dirty"), "{out}");
     assert!(!out.contains("quiet for"), "{out}");
     assert!(!out.contains("Answered by"));
     assert!(
@@ -1816,7 +1819,7 @@ fn ollama_not_running_is_an_error_with_a_way_forward() {
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 1);
     assert!(out.contains("Needs attention (ranked):"), "{out}");
-    assert!(out.contains("old [uncommitted]"), "{out}");
+    assert!(out.contains("old   * dirty"), "{out}");
     assert!(
         err.contains(&format!("Ollama is not running on 127.0.0.1:{port}")),
         "{err}"
@@ -1834,7 +1837,7 @@ fn a_model_that_is_not_installed_says_how_to_pull_it() {
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 1);
     assert!(out.contains("Needs attention (ranked):"), "{out}");
-    assert!(out.contains("old [uncommitted]"), "{out}");
+    assert!(out.contains("old   * dirty"), "{out}");
     assert!(err.contains("ollama pull qwen2.5:1.5b"), "{err}");
 }
 

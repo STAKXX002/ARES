@@ -13,6 +13,7 @@ use crate::index::{DuplicateReport, IndexReport};
 use crate::repo::{RecentReport, Remote, RemoteReport, RepoReport, RepoState};
 use crate::stale::StaleReport;
 use crate::store::{FileSearchHit, ScanRecord};
+use crate::style::{pad_right, Role, Style, Symbol};
 use crate::timefmt;
 use crate::voice::{seed_from, Summary, Voice};
 use std::path::PathBuf;
@@ -32,6 +33,7 @@ const MAX_BRANCH_WIDTH: usize = 20;
 const MAX_FULL_NAME_WIDTH: usize = 40;
 
 /// The factual description of a repository's state.
+#[cfg(test)]
 pub fn facts(s: &RepoState) -> String {
     let mut parts: Vec<String> = Vec::new();
     if s.changed_files == 0 {
@@ -73,11 +75,54 @@ fn clean(s: &str) -> String {
     crate::redact::clean_terminal(s, '?')
 }
 
-/// Render the full `repos` report.
+/// Render the full `repos` report in plain ASCII (for tests).
+#[cfg(test)]
 pub fn repos(
     reports: &[RepoReport],
     scan_errors: &[(PathBuf, String)],
     opts: &RenderOptions,
+) -> String {
+    repos_styled(reports, scan_errors, opts, Style::plain())
+}
+
+fn styled_facts(s: &RepoState, style: Style) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if s.conflicted > 0 {
+        parts.push(style.badge(Symbol::Conflict, &format!("{} conflicted", s.conflicted)));
+    }
+    if s.changed_files == 0 {
+        parts.push(style.badge(Symbol::Clean, "clean"));
+    } else {
+        parts.push(style.badge(
+            Symbol::Uncommitted,
+            &format!(
+                "{} changed ({} staged, {} unstaged, {} untracked)",
+                s.changed_files, s.staged, s.unstaged, s.untracked
+            ),
+        ));
+    }
+    if s.unborn {
+        parts.push("no commits yet".to_string());
+    } else if s.upstream.is_none() {
+        parts.push("no upstream".to_string());
+    } else {
+        if s.ahead.unwrap_or(0) > 0 {
+            parts.push(style.badge(Symbol::Unpushed, &format!("{} ahead", s.ahead.unwrap_or(0))));
+        }
+        if s.behind.unwrap_or(0) > 0 {
+            parts.push(style.badge(Symbol::Behind, &format!("{} behind", s.behind.unwrap_or(0))));
+        }
+    }
+    parts.join(", ")
+}
+
+/// Render the full `repos` report with shared column alignment and optional
+/// color/Unicode symbols. Untrusted text is sanitized before coloring.
+pub fn repos_styled(
+    reports: &[RepoReport],
+    scan_errors: &[(PathBuf, String)],
+    opts: &RenderOptions,
+    style: Style,
 ) -> String {
     let summary = Summary::from_reports(reports);
     let mut out: Vec<String> = Vec::new();
@@ -101,37 +146,45 @@ pub fn repos(
             .map(|r| clean(&r.name).chars().count())
             .max()
             .unwrap_or(0)
-            .min(MAX_NAME_WIDTH);
+            .clamp(4, MAX_NAME_WIDTH);
         let branch_w = shown
             .iter()
             .filter_map(|r| r.state.as_ref().ok())
             .map(|s| clean(&s.branch_label()).chars().count())
             .max()
             .unwrap_or(0)
-            .min(MAX_BRANCH_WIDTH);
+            .clamp(6, MAX_BRANCH_WIDTH);
 
         out.push(String::new());
+        out.push(style.paint(
+            &format!(
+                "  {}  {}  STATE",
+                pad_right("REPO", name_w),
+                pad_right("BRANCH", branch_w)
+            ),
+            Role::Dim,
+        ));
         for r in &shown {
+            let name_cell = pad_right(&clean(&r.name), name_w);
             match &r.state {
                 Ok(s) => {
+                    let branch_cell = pad_right(&clean(&s.branch_label()), branch_w);
                     out.push(format!(
-                        "{:<nw$}  {:<bw$}  {}",
-                        clean(&r.name),
-                        clean(&s.branch_label()),
-                        facts(s),
-                        nw = name_w,
-                        bw = branch_w
+                        "  {name_cell}  {branch_cell}  {}",
+                        styled_facts(s, style)
                     ));
                     if let Some(note) = opts.voice.repo_note(r, seed_from(&r.name, opts.day)) {
                         out.push(format!("    {note}"));
                     }
                 }
-                Err(e) => out.push(format!(
-                    "{:<nw$}  ERROR: {}",
-                    clean(&r.name),
-                    clean(&single_line(e)),
-                    nw = name_w
-                )),
+                Err(e) => {
+                    let msg = clean(&single_line(e));
+                    let dash = pad_right("-", branch_w);
+                    out.push(format!(
+                        "  {name_cell}  {dash}  {}",
+                        style.badge(Symbol::Error, &msg)
+                    ));
+                }
             }
         }
     }
@@ -140,115 +193,29 @@ pub fn repos(
 }
 
 /// One repository's GitHub details as a comma-separated phrase.
-fn activity_details(a: &Activity, now: u64) -> String {
-    let mut p: Vec<String> = Vec::new();
-    if a.private {
-        p.push("private".to_string());
-    }
-    if a.archived {
-        p.push("archived".to_string());
-    }
-    if a.fork {
-        p.push("fork".to_string());
-    }
-    p.push(if a.prs_capped {
-        format!("{}+ open PRs", a.open_prs)
-    } else {
-        format!(
-            "{} open {}",
-            a.open_prs,
-            if a.open_prs == 1 { "PR" } else { "PRs" }
-        )
-    });
-    p.push(match a.open_issues {
-        Some(n) => format!("{} open {}", n, if n == 1 { "issue" } else { "issues" }),
-        None => "open issues unknown".to_string(),
-    });
-    p.push(match (&a.ci, &a.ci_error) {
-        (Some(c), _) => {
-            let on = c
-                .branch
-                .as_deref()
-                .map(|b| format!(" on {}", clean(b)))
-                .unwrap_or_default();
-            match c.state() {
-                CiState::Passing => format!("CI passing{on}"),
-                CiState::Failing => {
-                    let wf = c
-                        .workflow
-                        .as_deref()
-                        .filter(|w| !w.is_empty())
-                        .map(|w| format!(" ({})", clean(w)))
-                        .unwrap_or_default();
-                    format!("CI failing{on}{wf}")
-                }
-                CiState::Running => format!("CI running{on}"),
-                CiState::Other(s) => format!("CI {}{on}", clean(&s)),
-            }
-        }
-        (None, Some(_)) => "CI unavailable".to_string(),
-        (None, None) => "no CI runs".to_string(),
-    });
-    if !a.other_branch_failures.is_empty() {
-        let items: Vec<String> = a
-            .other_branch_failures
-            .iter()
-            .map(|fb| {
-                let wfs = fb
-                    .workflows
-                    .iter()
-                    .map(|w| clean(w))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{} ({wfs})", clean(&fb.branch))
-            })
-            .collect();
-        p.push(format!(
-            "failing CI on other branches: {}",
-            items.join(", ")
-        ));
-    }
-    if let Some(sync) = &a.sync {
-        let b = a
-            .default_branch
-            .as_deref()
-            .map(clean)
-            .unwrap_or_else(|| "the default branch".to_string());
-        p.push(match sync {
-            SyncState::Current => format!("origin/{b} in sync"),
-            SyncState::FetchNeeded { new_commits } => format!(
-                "GitHub has {} new {}, fetch needed",
-                new_commits,
-                if *new_commits == 1 { "commit" } else { "commits" }
-            ),
-            SyncState::Diverged { ahead_by, behind_by } => format!(
-                "diverged from GitHub (it has {ahead_by} new, your last fetch has {behind_by} it lacks)"
-            ),
-            SyncState::RemoteBehind { by } => {
-                format!("GitHub is {by} behind your last fetch (history rewritten?)")
-            }
-            SyncState::NotOnGitHub => format!("your last fetch of {b} is not on GitHub"),
-            SyncState::NoLocalCopy => format!("{b} never fetched"),
-            SyncState::Unavailable => "sync with GitHub unknown".to_string(),
-        });
-    }
-    if let Some(t) = a.pushed_at {
-        p.push(format!("pushed {}", timefmt::ago(now, t)));
-    }
-    p.join(", ")
+fn activity_details(a: &Activity, now: u64, style: Style) -> String {
+    styled_activity_details(a, now, style)
 }
 
-/// Render `github --online`: the offline listing plus each repository's
-/// open pull requests, open issues, latest CI result, and last push.
-///
-/// `online[i]` belongs to `reports[i]` and is `None` for repositories that
-/// are not on GitHub. When every lookup failed with the same message (gh
-/// missing, not logged in, rate limited), that is said once.
+/// Render `github --online` in plain ASCII (for tests).
+#[cfg(test)]
 pub fn github_online(
     reports: &[RemoteReport],
     online: &[Option<Result<Activity, String>>],
     scan_errors: &[(PathBuf, String)],
     now: u64,
+) -> String {
+    github_online_styled(reports, online, scan_errors, now, Style::plain())
+}
+
+/// Render `github --online` with shared column alignment and optional
+/// color/Unicode symbols. Untrusted text is sanitized before coloring.
+pub fn github_online_styled(
+    reports: &[RemoteReport],
+    online: &[Option<Result<Activity, String>>],
+    scan_errors: &[(PathBuf, String)],
+    now: u64,
+    style: Style,
 ) -> String {
     debug_assert_eq!(reports.len(), online.len());
     let mut out: Vec<String> = vec![remote_headline(reports)];
@@ -293,7 +260,7 @@ pub fn github_online(
             .map(|r| clean(&r.name).chars().count())
             .max()
             .unwrap_or(0)
-            .min(MAX_NAME_WIDTH);
+            .clamp(4, MAX_NAME_WIDTH);
         let full_w = reports
             .iter()
             .filter_map(|r| match &r.remote {
@@ -302,27 +269,35 @@ pub fn github_online(
             })
             .max()
             .unwrap_or(0)
-            .min(MAX_FULL_NAME_WIDTH);
+            .clamp(6, MAX_FULL_NAME_WIDTH);
         out.push(String::new());
+        out.push(style.paint(
+            &format!(
+                "  {}  {}  DETAILS",
+                pad_right("REPO", name_w),
+                pad_right("REMOTE", full_w)
+            ),
+            Role::Dim,
+        ));
         for (r, result) in reports.iter().zip(online) {
+            let name_cell = pad_right(&clean(&r.name), name_w);
             let line = match (&r.remote, result) {
-                (Ok(Remote::GitHub(g)), Some(Ok(a))) => format!(
-                    "{:<nw$}  {:<fw$}  {}",
-                    clean(&r.name),
-                    clean(&g.full_name()),
-                    activity_details(a, now),
-                    nw = name_w,
-                    fw = full_w
-                ),
-                (Ok(Remote::GitHub(g)), Some(Err(e))) if uniform_error.is_none() => format!(
-                    "{:<nw$}  {:<fw$}  ERROR: {}",
-                    clean(&r.name),
-                    clean(&g.full_name()),
-                    clean(&single_line(e)),
-                    nw = name_w,
-                    fw = full_w
-                ),
-                _ => format!("{:<nw$}  {}", clean(&r.name), remote_text(r), nw = name_w),
+                (Ok(Remote::GitHub(g)), Some(Ok(a))) => {
+                    let remote_cell = pad_right(&clean(&g.full_name()), full_w);
+                    format!(
+                        "  {name_cell}  {remote_cell}  {}",
+                        activity_details(a, now, style)
+                    )
+                }
+                (Ok(Remote::GitHub(g)), Some(Err(e))) if uniform_error.is_none() => {
+                    let remote_cell = pad_right(&clean(&g.full_name()), full_w);
+                    let msg = clean(&single_line(e));
+                    format!(
+                        "  {name_cell}  {remote_cell}  {}",
+                        style.badge(Symbol::Error, &msg)
+                    )
+                }
+                _ => format!("  {name_cell}  {}", remote_text_styled(r, style)),
             };
             out.push(line);
         }
@@ -330,6 +305,113 @@ pub fn github_online(
 
     push_scan_warnings(&mut out, scan_errors);
     join_lines(out)
+}
+
+fn styled_activity_details(a: &Activity, now: u64, style: Style) -> String {
+    let mut p: Vec<String> = Vec::new();
+    if a.private {
+        p.push("private".to_string());
+    }
+    if a.archived {
+        p.push("archived".to_string());
+    }
+    if a.fork {
+        p.push("fork".to_string());
+    }
+    p.push(if a.prs_capped {
+        format!("{}+ open PRs", a.open_prs)
+    } else {
+        format!(
+            "{} open {}",
+            a.open_prs,
+            if a.open_prs == 1 { "PR" } else { "PRs" }
+        )
+    });
+    p.push(match a.open_issues {
+        Some(n) => format!("{} open {}", n, if n == 1 { "issue" } else { "issues" }),
+        None => "open issues unknown".to_string(),
+    });
+    p.push(match (&a.ci, &a.ci_error) {
+        (Some(c), _) => {
+            let on = c
+                .branch
+                .as_deref()
+                .map(|b| format!(" on {}", clean(b)))
+                .unwrap_or_default();
+            match c.state() {
+                CiState::Passing => style.badge(Symbol::Clean, &format!("CI passing{on}")),
+                CiState::Failing => {
+                    let wf = c
+                        .workflow
+                        .as_deref()
+                        .filter(|w| !w.is_empty())
+                        .map(|w| format!(" ({})", clean(w)))
+                        .unwrap_or_default();
+                    style.badge(Symbol::FailingCi, &format!("CI failing{on}{wf}"))
+                }
+                CiState::Running => format!("CI running{on}"),
+                CiState::Other(s) => format!("CI {}{on}", clean(&s)),
+            }
+        }
+        (None, Some(_)) => "CI unavailable".to_string(),
+        (None, None) => "no CI runs".to_string(),
+    });
+    if !a.other_branch_failures.is_empty() {
+        let items: Vec<String> = a
+            .other_branch_failures
+            .iter()
+            .map(|fb| {
+                let wfs = fb
+                    .workflows
+                    .iter()
+                    .map(|w| clean(w))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{} ({wfs})", clean(&fb.branch))
+            })
+            .collect();
+        p.push(style.badge(
+            Symbol::FailingCi,
+            &format!("failing CI on other branches: {}", items.join(", ")),
+        ));
+    }
+    if let Some(sync) = &a.sync {
+        let b = a
+            .default_branch
+            .as_deref()
+            .map(clean)
+            .unwrap_or_else(|| "the default branch".to_string());
+        p.push(match sync {
+            SyncState::Current => style.badge(Symbol::Clean, &format!("origin/{b} in sync")),
+            SyncState::FetchNeeded { new_commits } => style.badge(
+                Symbol::Behind,
+                &format!(
+                    "GitHub has {} new {}, fetch needed",
+                    new_commits,
+                    if *new_commits == 1 { "commit" } else { "commits" }
+                ),
+            ),
+            SyncState::Diverged {
+                ahead_by,
+                behind_by,
+            } => style.badge(
+                Symbol::Conflict,
+                &format!(
+                    "diverged from GitHub (it has {ahead_by} new, your last fetch has {behind_by} it lacks)"
+                ),
+            ),
+            SyncState::RemoteBehind { by } => {
+                format!("GitHub is {by} behind your last fetch (history rewritten?)")
+            }
+            SyncState::NotOnGitHub => format!("your last fetch of {b} is not on GitHub"),
+            SyncState::NoLocalCopy => format!("{b} never fetched"),
+            SyncState::Unavailable => "sync with GitHub unknown".to_string(),
+        });
+    }
+    if let Some(t) = a.pushed_at {
+        p.push(format!("pushed {}", timefmt::ago(now, t)));
+    }
+    p.join(", ")
 }
 
 fn count(n: u64, one: &str, many: &str) -> String {
@@ -662,20 +744,28 @@ fn join_lines(out: Vec<String>) -> String {
 }
 
 /// What the offline `github` report shows for a repository.
-fn remote_text(r: &RemoteReport) -> String {
+fn remote_text_styled(r: &RemoteReport, style: Style) -> String {
     match &r.remote {
-        Ok(Remote::GitHub(g)) => g.full_name(),
+        Ok(Remote::GitHub(g)) => clean(&g.full_name()),
         Ok(Remote::Other) => "(another remote)".to_string(),
         Ok(Remote::None) => "(no remote)".to_string(),
-        Err(e) => format!("ERROR: {}", clean(&single_line(e))),
+        Err(e) => style.badge(Symbol::Error, &clean(&single_line(e))),
     }
 }
 
-/// Render the `github` report: which repositories are on GitHub.
-///
-/// Plain facts only. Remotes that are not GitHub are shown without their
-/// URL, which could contain credentials.
+/// Render the `github` report in plain ASCII (for tests).
+#[cfg(test)]
 pub fn github(reports: &[RemoteReport], scan_errors: &[(PathBuf, String)]) -> String {
+    github_styled(reports, scan_errors, Style::plain())
+}
+
+/// Render the `github` report with shared column alignment and optional
+/// color/Unicode symbols. Untrusted text is sanitized before coloring.
+pub fn github_styled(
+    reports: &[RemoteReport],
+    scan_errors: &[(PathBuf, String)],
+    style: Style,
+) -> String {
     let mut out: Vec<String> = vec![remote_headline(reports)];
     if !reports.is_empty() {
         let name_w = reports
@@ -683,14 +773,17 @@ pub fn github(reports: &[RemoteReport], scan_errors: &[(PathBuf, String)]) -> St
             .map(|r| clean(&r.name).chars().count())
             .max()
             .unwrap_or(0)
-            .min(MAX_NAME_WIDTH);
+            .clamp(4, MAX_NAME_WIDTH);
         out.push(String::new());
+        out.push(style.paint(
+            &format!("  {}  REMOTE", pad_right("REPO", name_w)),
+            Role::Dim,
+        ));
         for r in reports {
             out.push(format!(
-                "{:<nw$}  {}",
-                clean(&r.name),
-                remote_text(r),
-                nw = name_w
+                "  {}  {}",
+                pad_right(&clean(&r.name), name_w),
+                remote_text_styled(r, style)
             ));
         }
     }

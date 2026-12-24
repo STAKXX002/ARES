@@ -54,6 +54,9 @@ fn test_env(t: &TempDir) -> Env {
         now_secs: 1_700_000_000,
         gh_program: PathBuf::from("/nonexistent/gh"),
         stdout_is_tty: false,
+        no_color: false,
+        term_is_dumb: false,
+        utf8_locale: false,
     }
 }
 

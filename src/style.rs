@@ -1,4 +1,3 @@
-#![cfg_attr(not(test), allow(dead_code))]
 //! Shared terminal styling, symbols, column padding, and wrapping.
 //!
 //! Safety invariant ([SECURITY.md] Guarantee #7):
@@ -91,6 +90,7 @@ pub struct Style {
 }
 
 impl Style {
+    #[cfg(test)]
     pub const fn plain() -> Style {
         Style {
             color: false,

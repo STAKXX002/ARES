@@ -83,10 +83,11 @@ fn plain_output_is_exact() {
     let expected = "\
 4 repositories: 1 with uncommitted changes, 2 with unpushed commits. 1 could not be read.
 
-alpha    main  clean
-StakML   main  14 changed (7 staged, 7 unstaged, 0 untracked), 2 ahead
-dockctl  main  clean, 4 ahead
-broken   ERROR: fatal: not a git repository
+  REPO     BRANCH  STATE
+  alpha    main    ok clean
+  StakML   main    * 14 changed (7 staged, 7 unstaged, 0 untracked), ^ 2 ahead
+  dockctl  main    ok clean, ^ 4 ahead
+  broken   -       ERR fatal: not a git repository
 ";
     assert_eq!(out, expected);
 }
@@ -132,7 +133,7 @@ fn fact_lines_are_identical_across_voices() {
     let fact_lines = |voice| -> Vec<String> {
         repos(&sample(), &[], &opts(voice, false))
             .lines()
-            .filter(|l| names.iter().any(|n| l.starts_with(n)))
+            .filter(|l| names.iter().any(|n| l.trim_start().starts_with(n)))
             .map(|l| l.to_string())
             .collect()
     };
@@ -463,10 +464,11 @@ fn github_report_output_is_exact() {
     let expected = "\
 4 repositories: 1 on GitHub, 1 with another remote, 1 with no remote. 1 could not be read.
 
-ARES     STAKXX002/ARES
-scratch  (no remote)
-mirror   (another remote)
-broken   ERROR: not a git repository second line
+  REPO     REMOTE
+  ARES     STAKXX002/ARES
+  scratch  (no remote)
+  mirror   (another remote)
+  broken   ERR not a git repository second line
 ";
     assert_eq!(github(&reports, &[]), expected);
 }
@@ -531,10 +533,11 @@ fn online_report_output_is_exact() {
 4 repositories: 1 on GitHub, 1 with another remote, 1 with no remote. 1 could not be read.
 Checked 1 on GitHub: 1 with failing CI, 1 with open pull requests.
 
-ARES    STAKXX002/ARES  private, 2 open PRs, 3 open issues, CI failing on main (CI), pushed 2 hours ago
-local   (no remote)
-mirror  (another remote)
-broken  ERROR: boom
+  REPO    REMOTE          DETAILS
+  ARES    STAKXX002/ARES  private, 2 open PRs, 3 open issues, [CI] CI failing on main (CI), pushed 2 hours ago
+  local   (no remote)
+  mirror  (another remote)
+  broken  ERR boom
 ";
     assert_eq!(github_online(&reports, &online, &[], T0 + 7_200), expected);
 }
@@ -544,7 +547,7 @@ fn online_details_cover_each_ci_state_and_edge() {
     let cases = vec![
         (
             activity(1, Some(1), Some(run("completed", Some("success"), "main"))),
-            "1 open PR, 1 open issue, CI passing on main",
+            "1 open PR, 1 open issue, ok CI passing on main",
         ),
         (
             activity(0, Some(0), Some(run("in_progress", None, "dev"))),
@@ -604,8 +607,8 @@ fn when_every_lookup_fails_the_same_way_it_is_said_once() {
     let out = github_online(&reports, &online, &[], T0);
     assert_eq!(out.matches("is it installed").count(), 1, "{out}");
     assert!(out.contains("GitHub could not be queried: could not start gh"));
-    assert!(out.contains("a  o/a\n"));
-    assert!(out.contains("c  (no remote)"));
+    assert!(out.contains("  a     o/a\n"), "{out}");
+    assert!(out.contains("  c     (no remote)"), "{out}");
     assert!(!out.contains("Checked"));
     assert!(!out.contains("ERROR"));
 }
@@ -626,7 +629,10 @@ fn mixed_results_show_per_repository_errors_and_a_count() {
     ];
     let out = github_online(&reports, &online, &[], T0);
     assert!(out.contains("Checked 2 on GitHub: 0 with failing CI, 0 with open pull requests, 1 could not be checked."), "{out}");
-    assert!(out.contains("b  o/b  ERROR: gh: Not Found (HTTP 404)"));
+    assert!(
+        out.contains("  b     o/b     ERR gh: Not Found (HTTP 404)"),
+        "{out}"
+    );
     assert!(!out.contains("GitHub could not be queried"));
 }
 
@@ -634,7 +640,7 @@ fn mixed_results_show_per_repository_errors_and_a_count() {
 fn online_report_with_no_github_repositories_has_no_summary_line() {
     let reports = vec![remote_rep("x", Ok(Remote::None))];
     let out = github_online(&reports, &[None], &[], T0);
-    assert_eq!(out.lines().count(), 3);
+    assert_eq!(out.lines().count(), 4);
     assert!(!out.contains("Checked"));
     assert_eq!(github_online(&[], &[], &[], T0), "No repositories found.\n");
 }
@@ -732,7 +738,7 @@ fn the_sync_phrase_sits_between_ci_and_the_push_time() {
     let reports = vec![remote_rep("r", on_github("o", "r"))];
     let out = github_online(&reports, &[Some(Ok(synced(SyncState::Current)))], &[], T0);
     assert!(
-        out.contains("CI passing on main, origin/main in sync, pushed just now"),
+        out.contains("ok CI passing on main, ok origin/main in sync, pushed just now"),
         "{out}"
     );
 }
