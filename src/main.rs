@@ -18,6 +18,7 @@ mod repo;
 mod service;
 mod stale;
 mod store;
+mod style;
 mod timefmt;
 mod voice;
 mod watch;

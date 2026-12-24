@@ -20,5 +20,6 @@ mod render;
 mod repo;
 mod service;
 mod stale;
+mod style;
 mod voice;
 mod watch;
