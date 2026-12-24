@@ -501,6 +501,7 @@ fn activity(prs: usize, issues: Option<u64>, ci: Option<Ci>) -> Activity {
         open_issues: issues,
         ci,
         ci_error: None,
+        other_branch_failures: Vec::new(),
         sync: None,
     }
 }
@@ -530,7 +531,7 @@ fn online_report_output_is_exact() {
 4 repositories: 1 on GitHub, 1 with another remote, 1 with no remote. 1 could not be read.
 Checked 1 on GitHub: 1 with failing CI, 1 with open pull requests.
 
-ARES    STAKXX002/ARES  private, 2 open PRs, 3 open issues, CI failing on main, pushed 2 hours ago
+ARES    STAKXX002/ARES  private, 2 open PRs, 3 open issues, CI failing on main (CI), pushed 2 hours ago
 local   (no remote)
 mirror  (another remote)
 broken  ERROR: boom
@@ -775,6 +776,26 @@ fn a_hostile_branch_name_is_neutralized_in_sync_phrases() {
     let out = github_online(&reports, &[Some(Ok(a))], &[], T0);
     assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
     assert!(out.contains("ma?[2Jin never fetched"));
+}
+
+#[test]
+fn online_report_shows_failing_non_default_branch_and_workflow_sanitized() {
+    let a = Activity {
+        other_branch_failures: vec![crate::gh::activity::FailingBranch {
+            branch: "feat/\x1b[31mx".into(),
+            workflows: vec!["build\u{202e}".into(), "test".into()],
+        }],
+        ..activity(0, Some(0), Some(run("completed", Some("success"), "main")))
+    };
+    let reports = vec![remote_rep("r", on_github("o", "r"))];
+    let out = github_online(&reports, &[Some(Ok(a))], &[], T0);
+    assert!(out.contains("1 with failing CI"), "{out}");
+    assert!(
+        out.contains("failing CI on other branches: feat/?[31mx (build?, test)"),
+        "{out}"
+    );
+    assert!(!out.contains('\x1b'));
+    assert!(!out.contains('\u{202e}'));
 }
 
 fn item(name: &str, age: u64, dirty: usize, unpushed: u32) -> StaleItem {

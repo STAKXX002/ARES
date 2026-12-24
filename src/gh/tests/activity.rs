@@ -278,3 +278,72 @@ fn combine_carries_the_sync_state_through() {
     assert_eq!(a.sync, Some(SyncState::Current));
     assert_eq!(combine(&info(1), 0, Ok(None), None).sync, None);
 }
+
+#[test]
+fn recent_runs_skips_pr_events_tracks_per_workflow_and_filters_age() {
+    // now = 2024-02-15T00:00:00Z
+    let now = crate::timefmt::parse_rfc3339_utc("2024-02-15T00:00:00Z").unwrap();
+    let json = r#"{"workflow_runs": [
+        {"name": "PR Check", "workflow_id": 99, "event": "pull_request",
+         "status": "completed", "conclusion": "failure",
+         "head_branch": "pr-branch", "updated_at": "2024-02-14T00:00:00Z"},
+        {"name": "Lint", "workflow_id": 2, "event": "push",
+         "status": "completed", "conclusion": "success",
+         "head_branch": "feat/x", "updated_at": "2024-02-14T12:00:00Z"},
+        {"name": "Build", "workflow_id": 1, "event": "push",
+         "status": "completed", "conclusion": "failure",
+         "head_branch": "feat/x", "updated_at": "2024-02-14T10:00:00Z"},
+        {"name": "Test", "workflow_id": 3, "event": "push",
+         "status": "completed", "conclusion": "failure",
+         "head_branch": "feat/x", "updated_at": "2024-02-14T09:00:00Z"},
+        {"name": "Old Build", "workflow_id": 1, "event": "push",
+         "status": "completed", "conclusion": "failure",
+         "head_branch": "stale-branch", "updated_at": "2024-01-01T00:00:00Z"},
+        {"name": "Undated", "workflow_id": 1, "event": "push",
+         "status": "completed", "conclusion": "failure",
+         "head_branch": "undated-branch"},
+        {"name": "Main Lint", "workflow_id": 2, "event": "push",
+         "status": "completed", "conclusion": "success",
+         "head_branch": "main", "updated_at": "2024-02-14T15:00:00Z"},
+        {"name": "Main Build", "workflow_id": 1, "event": "push",
+         "status": "completed", "conclusion": "failure",
+         "head_branch": "main", "updated_at": "2024-02-14T14:00:00Z"},
+        {"name": "Main Build", "workflow_id": 1, "event": "push",
+         "status": "completed", "conclusion": "success",
+         "head_branch": "main", "updated_at": "2024-02-13T14:00:00Z"}
+    ]}"#;
+
+    let s = parse_recent_runs(json, Some("main"), now).unwrap();
+    assert!(s.default_branch_seen);
+    assert_eq!(s.total_runs_seen, 9);
+
+    // One workflow (Lint) passed after Build failed on main -> Build failure stays visible.
+    let main_ci = s.default_branch_ci.unwrap();
+    assert_eq!(main_ci.state(), CiState::Failing);
+    assert_eq!(main_ci.workflow.as_deref(), Some("Main Build"));
+
+    // On feat/x: Lint passed AFTER Build and Test failed -> feat/x is still counted ONCE
+    // with both failing workflows listed. pr-branch, stale-branch, and undated-branch are excluded.
+    assert_eq!(
+        s.other_branch_failures,
+        vec![FailingBranch {
+            branch: "feat/x".into(),
+            workflows: vec!["Build".into(), "Test".into()],
+        }]
+    );
+}
+
+#[test]
+fn later_passing_run_of_same_workflow_clears_failure() {
+    let now = crate::timefmt::parse_rfc3339_utc("2024-02-15T00:00:00Z").unwrap();
+    let json = r#"{"workflow_runs": [
+        {"name": "Build", "workflow_id": 1, "event": "push",
+         "status": "completed", "conclusion": "success",
+         "head_branch": "feat/fixed", "updated_at": "2024-02-14T12:00:00Z"},
+        {"name": "Build", "workflow_id": 1, "event": "push",
+         "status": "completed", "conclusion": "failure",
+         "head_branch": "feat/fixed", "updated_at": "2024-02-14T10:00:00Z"}
+    ]}"#;
+    let s = parse_recent_runs(json, Some("main"), now).unwrap();
+    assert!(s.other_branch_failures.is_empty());
+}

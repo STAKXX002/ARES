@@ -173,7 +173,15 @@ fn activity_details(a: &Activity, now: u64) -> String {
                 .unwrap_or_default();
             match c.state() {
                 CiState::Passing => format!("CI passing{on}"),
-                CiState::Failing => format!("CI failing{on}"),
+                CiState::Failing => {
+                    let wf = c
+                        .workflow
+                        .as_deref()
+                        .filter(|w| !w.is_empty())
+                        .map(|w| format!(" ({})", clean(w)))
+                        .unwrap_or_default();
+                    format!("CI failing{on}{wf}")
+                }
                 CiState::Running => format!("CI running{on}"),
                 CiState::Other(s) => format!("CI {}{on}", clean(&s)),
             }
@@ -181,6 +189,25 @@ fn activity_details(a: &Activity, now: u64) -> String {
         (None, Some(_)) => "CI unavailable".to_string(),
         (None, None) => "no CI runs".to_string(),
     });
+    if !a.other_branch_failures.is_empty() {
+        let items: Vec<String> = a
+            .other_branch_failures
+            .iter()
+            .map(|fb| {
+                let wfs = fb
+                    .workflows
+                    .iter()
+                    .map(|w| clean(w))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{} ({wfs})", clean(&fb.branch))
+            })
+            .collect();
+        p.push(format!(
+            "failing CI on other branches: {}",
+            items.join(", ")
+        ));
+    }
     if let Some(sync) = &a.sync {
         let b = a
             .default_branch
@@ -241,10 +268,7 @@ pub fn github_online(
         ));
     } else if checked > 0 {
         let ok: Vec<&Activity> = results.iter().filter_map(|r| r.as_ref().ok()).collect();
-        let failing = ok
-            .iter()
-            .filter(|a| a.ci.as_ref().map(|c| c.state()) == Some(CiState::Failing))
-            .count();
+        let failing = ok.iter().filter(|a| a.has_failing_ci()).count();
         let with_prs = ok.iter().filter(|a| a.open_prs > 0).count();
         let stale = ok
             .iter()

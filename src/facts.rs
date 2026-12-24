@@ -263,6 +263,17 @@ fn online_facts(i: usize, result: &Result<Activity, String>, raw: &mut Vec<Raw>)
             "latest CI run on the default branch is failing.".to_string(),
         ));
     }
+    if !a.other_branch_failures.is_empty() {
+        let n = a.other_branch_failures.len() as u64;
+        raw.push((
+            Kind::FailingCi,
+            Some(i),
+            format!(
+                "has {} with failing latest CI.",
+                plural(n, "non-default branch", "non-default branches")
+            ),
+        ));
+    }
     if a.open_prs > 0 {
         let text = if a.prs_capped {
             format!("has {} or more open pull requests.", a.open_prs)

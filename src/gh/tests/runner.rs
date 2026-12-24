@@ -26,22 +26,22 @@ fn endpoints_are_built_from_validated_parts() {
         "repos/STAKXX002/ARES/pulls?state=open&per_page=100"
     );
     assert_eq!(
-        Query::LatestRun {
+        Query::RecentRuns {
             repo: &r,
             branch: None
         }
         .endpoint()
         .unwrap(),
-        "repos/STAKXX002/ARES/actions/runs?per_page=1&exclude_pull_requests=true"
+        "repos/STAKXX002/ARES/actions/runs?per_page=30"
     );
     assert_eq!(
-        Query::LatestRun {
+        Query::RecentRuns {
             repo: &r,
             branch: Some("main")
         }
         .endpoint()
         .unwrap(),
-        "repos/STAKXX002/ARES/actions/runs?per_page=1&exclude_pull_requests=true&branch=main"
+        "repos/STAKXX002/ARES/actions/runs?per_page=30&branch=main"
     );
 }
 
@@ -51,7 +51,7 @@ fn every_endpoint_stays_under_repos() {
     for q in [
         Query::Repo(&r),
         Query::OpenPulls(&r),
-        Query::LatestRun {
+        Query::RecentRuns {
             repo: &r,
             branch: Some("dev-1.2"),
         },
@@ -90,7 +90,7 @@ fn invalid_parts_are_refused_before_anything_runs() {
         "x\ny",
         &"a".repeat(101),
     ] {
-        let q = Query::LatestRun {
+        let q = Query::RecentRuns {
             repo: &good,
             branch: Some(b),
         };
@@ -119,7 +119,7 @@ fn no_request_can_carry_a_body_or_change_the_method() {
     for q in [
         Query::Repo(&r),
         Query::OpenPulls(&r),
-        Query::LatestRun {
+        Query::RecentRuns {
             repo: &r,
             branch: Some("main"),
         },
@@ -312,12 +312,12 @@ fn compare_refuses_unsafe_branch_names() {
 #[test]
 fn double_dots_are_never_allowed_in_a_branch_for_any_request() {
     let r = repo("o", "n");
-    let q = Query::LatestRun {
+    let q = Query::RecentRuns {
         repo: &r,
         branch: Some("a..b"),
     };
     assert!(matches!(q.endpoint(), Err(GhError::InvalidArgument(_))));
-    assert!(Query::LatestRun {
+    assert!(Query::RecentRuns {
         repo: &r,
         branch: Some("v1.2.3")
     }

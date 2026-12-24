@@ -38,7 +38,7 @@ fn compare(program: &Path, repo: &RepoRef, base: &str, head: &str, timeout: Dura
 }
 
 /// Fetch one repository's activity: its details, open pull requests, and
-/// the latest workflow run on the default branch.
+/// recent workflow runs across branches (skipping `pull_request` events).
 ///
 /// Problems with the workflow lookup alone do not discard the rest; they are
 /// recorded in `ci_error`. Anything else is an error.
@@ -47,6 +47,7 @@ pub fn fetch_activity(
     repo: &RepoRef,
     origin_refs: Option<&HashMap<String, String>>,
     timeout: Duration,
+    now_secs: u64,
 ) -> Result<Activity, String> {
     let info = run(program, &Query::Repo(repo), timeout)
         .map_err(|e| e.to_string())
@@ -56,16 +57,44 @@ pub fn fetch_activity(
         .map_err(|e| e.to_string())
         .and_then(|t| activity::parse_pulls(&t))?;
 
-    let ci = if info.archived {
-        Ok(None)
+    let (ci, other_failures) = if info.archived {
+        (Ok(None), Vec::new())
     } else {
-        // Only filter by branch when the name is safe to put in the request.
-        let branch = info.default_branch.as_deref().filter(|b| branch_ok(b));
-        match run(program, &Query::LatestRun { repo, branch }, timeout) {
-            Ok(t) => activity::parse_latest_run(&t),
+        let default_branch = info.default_branch.as_deref().filter(|b| branch_ok(b));
+        match run(program, &Query::RecentRuns { repo, branch: None }, timeout) {
+            Ok(t) => {
+                match activity::parse_recent_runs(&t, info.default_branch.as_deref(), now_secs) {
+                    Ok(mut summary) => {
+                        // Only query default branch separately when the top page was full
+                        // and didn't include the default branch.
+                        if !summary.default_branch_seen
+                            && summary.total_runs_seen >= activity::RECENT_RUNS_PAGE
+                        {
+                            if let Some(branch) = default_branch {
+                                if let Ok(t2) = run(
+                                    program,
+                                    &Query::RecentRuns {
+                                        repo,
+                                        branch: Some(branch),
+                                    },
+                                    timeout,
+                                ) {
+                                    if let Ok(s2) =
+                                        activity::parse_recent_runs(&t2, Some(branch), now_secs)
+                                    {
+                                        summary.default_branch_ci = s2.default_branch_ci;
+                                    }
+                                }
+                            }
+                        }
+                        (Ok(summary.default_branch_ci), summary.other_branch_failures)
+                    }
+                    Err(e) => (Err(e), Vec::new()),
+                }
+            }
             // No access to Actions, or Actions never enabled.
-            Err(e) if is_missing(&e) => Ok(None),
-            Err(e) => Err(e.to_string()),
+            Err(e) if is_missing(&e) => (Ok(None), Vec::new()),
+            Err(e) => (Err(e.to_string()), Vec::new()),
         }
     };
 
@@ -81,7 +110,13 @@ pub fn fetch_activity(
         _ => None,
     };
 
-    Ok(activity::combine(&info, open_prs, ci, sync))
+    Ok(activity::combine_with_other(
+        &info,
+        open_prs,
+        ci,
+        other_failures,
+        sync,
+    ))
 }
 
 /// Fetch many repositories in parallel (at most [`MAX_NETWORK_WORKERS`]),
@@ -91,8 +126,9 @@ pub fn fetch_all(
     targets: &[Target],
     timeout: Duration,
     max_parallel: usize,
+    now_secs: u64,
 ) -> Vec<Result<Activity, String>> {
     par_map(targets, max_parallel.min(MAX_NETWORK_WORKERS), |t| {
-        fetch_activity(program, &t.repo, t.origin_refs.as_ref(), timeout)
+        fetch_activity(program, &t.repo, t.origin_refs.as_ref(), timeout, now_secs)
     })
 }

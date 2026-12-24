@@ -69,11 +69,15 @@ you invoke them explicitly. They do so by running your own `gh`.
 
 - **ARES never handles a token.** It does not read, store, or print one.
 - **Only fixed read requests can be made.** Callers choose from five
-  request kinds (repository details, open pull requests, latest workflow
-  run, branch comparison, and GitHub notifications). Each is `gh api --method GET --hostname github.com`
+  request kinds (repository details, open pull requests, recent workflow
+  runs, branch comparison, and GitHub notifications). Each is `gh api --method GET --hostname github.com`
   plus either a `repos/` path built from a validated owner, repository name,
   branch, and (for the comparison) a full-length lowercase commit id, or the
-  fixed `notifications` endpoint with bounded page size. There is no way to
+  fixed `notifications` endpoint with bounded page size. Workflow run queries
+  request `actions/runs?per_page=30` and skip `pull_request` events by
+  checking each run's `event` field. Only an integer count of failing
+  non-default branches enters AI facts — never branch names, workflow names,
+  or notification titles. There is no way to
   add a request body, field flags, another HTTP method (such as `PATCH` or
   `PUT` to mark notifications read), or another endpoint. Tests check every
   call `gh` receives.

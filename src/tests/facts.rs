@@ -57,6 +57,7 @@ fn act() -> Activity {
         open_issues: Some(0),
         ci: None,
         ci_error: None,
+        other_branch_failures: Vec::new(),
         sync: None,
     }
 }
@@ -263,6 +264,32 @@ fn zero_prs_and_zero_issues_are_not_facts() {
     }))];
     let f = build(&[rep("a", st())], &no_stale(), Some(&online));
     assert_eq!(f.facts.len(), 2);
+}
+
+#[test]
+fn non_default_failing_ci_facts_omit_branch_and_workflow_names() {
+    let a = Activity {
+        other_branch_failures: vec![
+            crate::gh::activity::FailingBranch {
+                branch: "secret-branch-name".into(),
+                workflows: vec!["SECRET_WORKFLOW".into()],
+            },
+            crate::gh::activity::FailingBranch {
+                branch: "another-branch".into(),
+                workflows: vec!["build".into(), "lint".into()],
+            },
+        ],
+        ..act()
+    };
+    let f = build(&[rep("a", st())], &no_stale(), Some(&[Some(Ok(a))]));
+    let joined = texts(&f).join("\n");
+    assert!(
+        joined.contains("a has 2 non-default branches with failing latest CI."),
+        "{joined}"
+    );
+    assert!(!joined.contains("secret-branch-name"), "{joined}");
+    assert!(!joined.contains("SECRET_WORKFLOW"), "{joined}");
+    assert!(!joined.contains("another-branch"), "{joined}");
 }
 
 #[test]

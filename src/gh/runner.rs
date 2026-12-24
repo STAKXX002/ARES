@@ -37,9 +37,10 @@ pub enum Query<'a> {
     Repo(&'a RepoRef),
     /// `GET repos/{owner}/{name}/pulls?state=open&per_page=100`
     OpenPulls(&'a RepoRef),
-    /// `GET repos/{owner}/{name}/actions/runs?per_page=1&exclude_pull_requests=true`
-    /// optionally limited to one branch.
-    LatestRun {
+    /// `GET repos/{owner}/{name}/actions/runs?per_page=30`
+    /// optionally limited to one branch. `pull_request` events are filtered
+    /// by checking each run's `event` field after parsing.
+    RecentRuns {
         repo: &'a RepoRef,
         branch: Option<&'a str>,
     },
@@ -116,11 +117,8 @@ impl Query<'_> {
                 "{}/pulls?state=open&per_page=100",
                 checked_repo(r)?
             )),
-            Query::LatestRun { repo, branch } => {
-                let mut path = format!(
-                    "{}/actions/runs?per_page=1&exclude_pull_requests=true",
-                    checked_repo(repo)?
-                );
+            Query::RecentRuns { repo, branch } => {
+                let mut path = format!("{}/actions/runs?per_page=30", checked_repo(repo)?);
                 if let Some(b) = branch {
                     if !branch_ok(b) {
                         return Err(GhError::InvalidArgument(format!(

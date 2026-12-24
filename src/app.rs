@@ -658,6 +658,7 @@ fn online_activity(
         &targets,
         GH_TIMEOUT,
         p.cfg.git.max_parallel,
+        env.now_secs,
     )
     .into_iter();
     reports
