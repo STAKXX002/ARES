@@ -1212,20 +1212,70 @@ fn fact_json_lines(block: &str) -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn ask_without_a_model_prints_ranked_list_and_exits_1() {
+fn ask_without_a_model_skips_ollama_and_prints_ranked_list_exit_0() {
     let s = stale_sandbox();
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
-    assert_eq!(c, 1);
+    assert_eq!(c, 0);
     assert!(out.contains("Needs attention (ranked):"), "{out}");
     assert!(out.contains("old   * dirty"), "{out}");
     assert!(
         !out.contains("empty"),
         "quiet/empty repos are not attention items: {out}"
     );
+    assert!(err.is_empty(), "{err}");
+    assert!(!s.db().exists());
+}
+
+#[test]
+fn ask_explain_without_a_model_prints_ranked_list_and_exits_1() {
+    let s = stale_sandbox();
+    let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
+    assert_eq!(c, 1);
+    assert!(out.contains("Needs attention (ranked):"), "{out}");
+    assert!(out.contains("old   * dirty"), "{out}");
     assert!(err.contains("no model is chosen"));
     assert!(err.contains("--model NAME"));
     assert!(err.contains("ollama list"));
     assert!(!s.db().exists());
+}
+
+#[test]
+fn ask_explain_prints_ranked_list_then_ai_summary() {
+    let srv = FakeHttp::serve(vec![generate(&reply_json(&[(
+        "old has 1 file uncommitted.",
+        &["F1"],
+    )]))]);
+    let s = ai_sandbox(&srv);
+    let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
+    assert_eq!(c, 0, "{err}");
+    let table_pos = out.find("Needs attention (ranked):").expect("ranked table");
+    let ai_pos = out.find("AI summary (").expect("AI summary header");
+    assert!(table_pos < ai_pos, "{out}");
+    assert!(
+        out.contains("- old has 1 file uncommitted. [F1]\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn non_attention_question_still_uses_model_and_falls_back_to_measured_facts() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let s = stale_sandbox();
+    s.write_config(&format!(
+        "[ai]\nmodel = \"qwen2.5:1.5b\"\nollama_port = {port}\ntimeout_secs = 5\n"
+    ));
+    let (c, out, err) = go(
+        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &s.env(),
+    );
+    assert_eq!(c, 1);
+    assert!(out.starts_with("Measured facts:\n"), "{out}");
+    assert!(out.contains("quiet for 277 days"), "{out}");
+    assert!(err.contains("Ollama is not running"), "{err}");
 }
 
 #[test]
@@ -1562,7 +1612,14 @@ fn the_model_flag_overrides_the_config_and_works_without_one() {
     let srv = FakeHttp::serve(vec![generate(&reply_json(&[("Nothing to add.", &[])]))]);
     let s = ai_sandbox(&srv);
     let _ = go(
-        &["ask", "--model", "llama3.2:1b", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "--explain",
+            "--model",
+            "llama3.2:1b",
+            "--root",
+            &code_arg(&s),
+        ],
         &s.env(),
     );
     assert_eq!(request_body(&srv, 0)["model"], "llama3.2:1b");
@@ -1571,7 +1628,13 @@ fn the_model_flag_overrides_the_config_and_works_without_one() {
     let s = stale_sandbox();
     s.write_config(&format!("[ai]\nollama_port = {}\n", srv.addr.port()));
     let (_, _, err) = go(
-        &["ask", "--model=qwen2.5:3b", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "--explain",
+            "--model=qwen2.5:3b",
+            "--root",
+            &code_arg(&s),
+        ],
         &s.env(),
     );
     assert!(err.contains("asking qwen2.5:3b"), "{err}");
@@ -1664,7 +1727,7 @@ fn a_garbage_reply_falls_back_to_the_ranked_attention_list() {
         "Sure! Here is what I think: look at everything.",
     )]);
     let s = ai_sandbox(&srv);
-    let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0);
     assert!(out.starts_with("Needs attention (ranked):\n"), "{out}");
     assert!(out.contains("old   * dirty"), "{out}");
@@ -1674,7 +1737,7 @@ fn a_garbage_reply_falls_back_to_the_ranked_attention_list() {
         err.contains("the model's answer could not be used: the reply contains no JSON object."),
         "{err}"
     );
-    assert!(err.contains("showing the measured facts instead"));
+    assert!(err.contains("ranked attention list was shown above"));
 }
 
 #[test]
@@ -1684,7 +1747,7 @@ fn a_reply_citing_invented_facts_never_shows_the_invented_claims() {
         ("old is fine.", &["F41", "F42"]),
     ]))]);
     let s = ai_sandbox(&srv);
-    let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0);
     assert!(out.starts_with("Needs attention (ranked):\n"), "{out}");
     assert!(!out.contains("500"));
@@ -1816,7 +1879,7 @@ fn ollama_not_running_is_an_error_with_a_way_forward() {
     s.write_config(&format!(
         "[ai]\nmodel = \"qwen2.5:1.5b\"\nollama_port = {port}\ntimeout_secs = 5\n"
     ));
-    let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 1);
     assert!(out.contains("Needs attention (ranked):"), "{out}");
     assert!(out.contains("old   * dirty"), "{out}");
@@ -1834,7 +1897,7 @@ fn a_model_that_is_not_installed_says_how_to_pull_it() {
         r#"{"error":"model 'qwen2.5:1.5b' not found"}"#,
     ))]);
     let s = ai_sandbox(&srv);
-    let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 1);
     assert!(out.contains("Needs attention (ranked):"), "{out}");
     assert!(out.contains("old   * dirty"), "{out}");
@@ -1846,7 +1909,10 @@ fn no_model_means_no_scan_no_network_and_no_request() {
     let srv = FakeHttp::serve(vec![generate("{}")]);
     let s = stale_sandbox();
     s.write_config(&format!("[ai]\nollama_port = {}\n", srv.addr.port()));
-    let (c, _, err) = go(&["ask", "--online", "--root", &code_arg(&s)], &s.env());
+    let (c, _, err) = go(
+        &["ask", "--explain", "--online", "--root", &code_arg(&s)],
+        &s.env(),
+    );
     assert_eq!(c, 1);
     assert!(err.contains("no model is chosen"));
     assert!(srv.requests().is_empty());
@@ -1896,7 +1962,7 @@ fn the_unload_setting_reaches_the_request() {
         "[ai]\nmodel = \"m1\"\nollama_port = {}\nunload_after = true\n",
         srv.addr.port()
     ));
-    let (c, _, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    let (c, _, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0, "{err}");
     assert_eq!(request_body(&srv, 0)["keep_alive"], 0);
 }

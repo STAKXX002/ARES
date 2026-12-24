@@ -132,6 +132,9 @@ pub struct AskArgs {
     pub alias: bool,
     /// Ollama model to use instead of `[ai] model` from the config file.
     pub model: Option<String>,
+    /// Ask local Ollama to word the ranked attention list (attention questions
+    /// skip Ollama by default).
+    pub explain: bool,
     /// Also show the statements that failed the checks, with the reason.
     pub show_rejected: bool,
     pub roots: Vec<PathBuf>,
@@ -268,6 +271,11 @@ const F_ALIAS: FlagSpec = FlagSpec {
     flag: "--alias",
     arg: None,
     description: "Replace repository names with R1, R2, ... in the payload",
+};
+const F_EXPLAIN: FlagSpec = FlagSpec {
+    flag: "--explain",
+    arg: None,
+    description: "Ask local Ollama to word the ranked attention list (skipped by default)",
 };
 const F_SHOW_REJECTED: FlagSpec = FlagSpec {
     flag: "--show-rejected",
@@ -417,9 +425,9 @@ const SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "ask",
-        synopsis: "[QUESTION] [--model NAME] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...",
-        summary: "Ask a model on this machine (Ollama) about your projects. Only measured facts are sent, and answers are checked against them. --dry-run prints exactly what the model would be sent, and sends nothing. --show-rejected also prints the statements that failed the checks",
-        flags: &[F_MODEL, F_DRY_RUN, F_ONLINE_GH, F_ALIAS, F_SHOW_REJECTED, F_ROOT],
+        synopsis: "[QUESTION] [--model NAME] [--explain] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...",
+        summary: "Show the ranked attention list immediately (add --explain for local Ollama wording), or ask Ollama another question using verified measured facts. --dry-run prints the exact model payload and sends nothing",
+        flags: &[F_MODEL, F_EXPLAIN, F_DRY_RUN, F_ONLINE_GH, F_ALIAS, F_SHOW_REJECTED, F_ROOT],
         subcommands: &[],
     },
     CommandSpec {
@@ -622,6 +630,8 @@ fn parse_ask(args: &[String]) -> Result<AskArgs, CliError> {
             out.online = true;
         } else if a == "--alias" {
             out.alias = true;
+        } else if a == "--explain" {
+            out.explain = true;
         } else if a == "--show-rejected" {
             out.show_rejected = true;
         } else if let Some(v) = take_value(a, "--model", args, &mut i)? {

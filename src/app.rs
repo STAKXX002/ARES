@@ -999,6 +999,19 @@ fn cmd_ask(
         return 0;
     }
 
+    let style = env.style();
+    if is_attn && !args.explain {
+        let _ = write!(out, "{}", attention::render_styled(&attn_report, style));
+        let _ = out.flush();
+        return 0;
+    }
+
+    if is_attn {
+        // Print and flush the ranked list immediately before waiting on Ollama.
+        let _ = write!(out, "{}", attention::render_styled(&attn_report, style));
+        let _ = out.flush();
+    }
+
     if model.is_empty() {
         let _ = writeln!(err, "ares: no model is chosen.");
         let _ = writeln!(
@@ -1009,11 +1022,9 @@ fn cmd_ask(
             err,
             "`ollama list` shows the models installed on this machine."
         );
-        let _ = write!(
-            out,
-            "{}",
-            attention::render_styled(&attn_report, env.style())
-        );
+        if !is_attn {
+            let _ = write!(out, "{}", ai_ask::render_facts(&facts));
+        }
         return 1;
     }
 
@@ -1026,11 +1037,9 @@ fn cmd_ask(
         Ok(o) => o,
         Err(e) => {
             let _ = writeln!(err, "ares: {e}");
-            let _ = write!(
-                out,
-                "{}",
-                attention::render_styled(&attn_report, env.style())
-            );
+            if !is_attn {
+                let _ = write!(out, "{}", ai_ask::render_facts(&facts));
+            }
             return 1;
         }
     };
@@ -1054,6 +1063,17 @@ fn cmd_ask(
     } else {
         None
     };
+    let mut header_printed = false;
+    let summary_header = format!(
+        "\n{}\n",
+        style.paint(
+            &format!(
+                "AI summary ({} via local Ollama; checked against measured facts):",
+                ollama.model()
+            ),
+            crate::style::Role::Dim
+        )
+    );
     let asked = Instant::now();
     let result = ai_ask::ask_with(
         &payload.text,
@@ -1063,6 +1083,10 @@ fn cmd_ask(
         &ollama,
         &mut |c| {
             if let Some(line) = ai_ask::render_statement(c, &facts, args.alias) {
+                if is_attn && !header_printed {
+                    let _ = out.write_all(summary_header.as_bytes());
+                    header_printed = true;
+                }
                 type_out(out, &line, typing);
             }
         },
@@ -1083,6 +1107,9 @@ fn cmd_ask(
                     err,
                     "ares: the model's answer was cut off; only its finished statements are shown."
                 );
+            }
+            if is_attn && !header_printed {
+                let _ = out.write_all(summary_header.as_bytes());
             }
             let tail = ai_ask::render_tail(
                 &shown,
@@ -1107,14 +1134,10 @@ fn cmd_ask(
                     ai_ask::render_rejections(&rejected, &facts, args.alias)
                 );
             }
-            let _ = writeln!(err, "ares: showing the measured facts instead.");
             if is_attn {
-                let _ = write!(
-                    out,
-                    "{}",
-                    attention::render_styled(&attn_report, env.style())
-                );
+                let _ = writeln!(err, "ares: ranked attention list was shown above.");
             } else {
+                let _ = writeln!(err, "ares: showing the measured facts instead.");
                 let _ = write!(out, "{}", ai_ask::render_facts(&facts));
             }
             0
@@ -1125,11 +1148,9 @@ fn cmd_ask(
                 err,
                 "Without a model, `ares status` and `ares stale` show the same measured facts."
             );
-            let _ = write!(
-                out,
-                "{}",
-                attention::render_styled(&attn_report, env.style())
-            );
+            if !is_attn {
+                let _ = write!(out, "{}", ai_ask::render_facts(&facts));
+            }
             1
         }
     }
