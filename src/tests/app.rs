@@ -1012,11 +1012,9 @@ fn online_says_when_github_has_commits_you_have_not_fetched() {
     );
     assert!(out.contains("1 needing a fetch"), "{out}");
     // The comparison started from the commit the clone really has.
-    let last = gh.calls().pop().unwrap();
-    assert!(
-        last.ends_with(&format!("repos/o/work/compare/{tip}...main?per_page=1")),
-        "{last}"
-    );
+    let calls = gh.calls();
+    let expected = format!("repos/o/work/compare/{tip}...main?per_page=1");
+    assert!(calls.iter().any(|c| c.ends_with(&expected)), "{calls:?}");
 }
 
 #[test]

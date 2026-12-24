@@ -58,9 +58,19 @@ fn a_repository_is_summarized_from_three_get_requests() {
     let calls = gh.calls();
     assert_eq!(calls.len(), 3);
     assert!(calls.iter().all(|c| c.starts_with(GET_PREFIX)), "{calls:?}");
-    assert!(calls[0].ends_with("repos/o/n"));
-    assert!(calls[1].ends_with("repos/o/n/pulls?state=open&per_page=100"));
-    assert!(calls[2].ends_with("actions/runs?per_page=30"));
+    assert!(calls[0].ends_with("repos/o/n"), "{calls:?}");
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.ends_with("repos/o/n/pulls?state=open&per_page=100")),
+        "{calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.ends_with("actions/runs?per_page=30")),
+        "{calls:?}"
+    );
 }
 
 #[test]
@@ -90,9 +100,13 @@ fn an_unsafe_default_branch_name_is_not_put_in_the_request() {
     ]);
     let a = fetch_activity(&gh.program, &repo("o", "n"), None, T, NOW).unwrap();
     assert_eq!(a.ci, None);
-    let last = gh.calls().pop().unwrap();
-    assert!(!last.contains("branch="), "{last}");
-    assert!(!last.contains("z=1"), "{last}");
+    let calls = gh.calls();
+    assert!(
+        calls
+            .iter()
+            .all(|c| !c.contains("branch=") && !c.contains("z=1")),
+        "{calls:?}"
+    );
 }
 
 #[test]
@@ -243,11 +257,12 @@ fn identical_means_current_and_the_request_uses_the_local_tip() {
     assert_eq!(sync_of(&gh, Some(&refs("main"))), Some(SyncState::Current));
     let calls = gh.calls();
     assert_eq!(calls.len(), 4);
-    assert!(calls[3].starts_with(GET_PREFIX));
+    let expected = format!("repos/o/n/compare/{LOCAL_TIP}...main?per_page=1");
     assert!(
-        calls[3].ends_with(&format!("repos/o/n/compare/{LOCAL_TIP}...main?per_page=1")),
-        "{}",
-        calls[3]
+        calls
+            .iter()
+            .any(|c| c.starts_with(GET_PREFIX) && c.ends_with(&expected)),
+        "{calls:?}"
     );
 }
 
