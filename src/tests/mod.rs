@@ -3,6 +3,7 @@
 pub mod util;
 
 mod app;
+mod attention;
 mod changes;
 mod cli;
 mod discovery;

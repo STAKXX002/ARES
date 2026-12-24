@@ -6,6 +6,7 @@
 use crate::ai::ask as ai_ask;
 use crate::ai::ollama::{Ollama, Settings as OllamaSettings};
 use crate::ai::payload;
+use crate::attention;
 use crate::changes;
 use crate::cli::{
     self, AskArgs, ChangesArgs, Command, DuplicatesArgs, Global, HistoryArgs, NotificationsArgs,
@@ -881,21 +882,9 @@ fn cmd_ask(
         Err(code) => return code,
     };
 
-    // Settle the model before scanning or touching the network, so a missing
-    // model fails fast.
     let model = args.model.clone().unwrap_or_else(|| p.cfg.ai.model.clone());
-    if !args.dry_run && model.is_empty() {
-        let _ = writeln!(err, "ares: no model is chosen.");
-        let _ = writeln!(
-            err,
-            "Set `model` under [ai] in the config file, or pass --model NAME."
-        );
-        let _ = writeln!(
-            err,
-            "`ollama list` shows the models installed on this machine."
-        );
-        return 1;
-    }
+    let question = args.question.as_deref().unwrap_or("");
+    let is_attn = attention::is_attention_question(question);
 
     let started = Instant::now();
     let timeout = p.cfg.git_timeout();
@@ -946,28 +935,50 @@ fn cmd_ask(
 
     let github = started.elapsed() - scanned;
 
-    let dirty_days = config::data_path_from(
-        env.xdg_data_home.as_deref(),
-        env.home.as_deref().and_then(Path::to_str),
-    )
-    .and_then(|db| Store::open_existing(&db).ok().flatten())
-    .and_then(|store| store.snapshots_since(0).ok())
-    .map(|scans| history::dirty_days_for(&reports, &scans, env.now_secs));
-
-    let facts = facts::build_full(
-        &reports,
-        &stale_report,
-        online.as_deref(),
-        Some(&origins),
-        unread_notifications,
-        dirty_days.as_deref(),
-    );
+    let attn_report = attention::build(&reports, online.as_deref(), Some(&origins));
     let opts = payload::Options { alias: args.alias };
-    let payload = payload::build(args.question.as_deref().unwrap_or(""), &facts, &opts);
+    let (facts, payload) = if is_attn {
+        let f = attn_report.to_facts(reports.len(), unread_notifications);
+        let p = payload::build_attention(question, &f, &opts);
+        (f, p)
+    } else {
+        let dirty_days = config::data_path_from(
+            env.xdg_data_home.as_deref(),
+            env.home.as_deref().and_then(Path::to_str),
+        )
+        .and_then(|db| Store::open_existing(&db).ok().flatten())
+        .and_then(|store| store.snapshots_since(0).ok())
+        .map(|scans| history::dirty_days_for(&reports, &scans, env.now_secs));
+
+        let f = facts::build_full(
+            &reports,
+            &stale_report,
+            online.as_deref(),
+            Some(&origins),
+            unread_notifications,
+            dirty_days.as_deref(),
+        );
+        let p = payload::build(question, &f, &opts);
+        (f, p)
+    };
 
     if args.dry_run {
         print_dry_run(args, &facts, &payload, out);
         return 0;
+    }
+
+    if model.is_empty() {
+        let _ = writeln!(err, "ares: no model is chosen.");
+        let _ = writeln!(
+            err,
+            "Set `model` under [ai] in the config file, or pass --model NAME."
+        );
+        let _ = writeln!(
+            err,
+            "`ollama list` shows the models installed on this machine."
+        );
+        let _ = write!(out, "{}", attention::render(&attn_report));
+        return 1;
     }
 
     let ollama = match Ollama::new(OllamaSettings {
@@ -979,6 +990,7 @@ fn cmd_ask(
         Ok(o) => o,
         Err(e) => {
             let _ = writeln!(err, "ares: {e}");
+            let _ = write!(out, "{}", attention::render(&attn_report));
             return 1;
         }
     };
@@ -1056,7 +1068,11 @@ fn cmd_ask(
                 );
             }
             let _ = writeln!(err, "ares: showing the measured facts instead.");
-            let _ = write!(out, "{}", ai_ask::render_facts(&facts));
+            if is_attn {
+                let _ = write!(out, "{}", attention::render(&attn_report));
+            } else {
+                let _ = write!(out, "{}", ai_ask::render_facts(&facts));
+            }
             0
         }
         Err(e) => {
@@ -1065,6 +1081,7 @@ fn cmd_ask(
                 err,
                 "Without a model, `ares status` and `ares stale` show the same measured facts."
             );
+            let _ = write!(out, "{}", attention::render(&attn_report));
             1
         }
     }

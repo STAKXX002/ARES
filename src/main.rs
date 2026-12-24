@@ -1,5 +1,6 @@
 mod ai;
 mod app;
+mod attention;
 mod changes;
 mod cli;
 mod config;

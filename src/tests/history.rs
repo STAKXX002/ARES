@@ -380,7 +380,13 @@ fn dirty_for_fact_is_numeric_only_and_passes_answer_checker() {
     let env = sandbox_env(&t, now);
     let (code, dry, err) = run_cli(
         &env,
-        &["ask", "--dry-run", "--root", code_dir.to_str().unwrap()],
+        &[
+            "ask",
+            "Which projects are neglected?",
+            "--dry-run",
+            "--root",
+            code_dir.to_str().unwrap(),
+        ],
     );
     assert_eq!(code, 0, "{err}");
     assert!(dry.contains("has been dirty for 4 days."), "{dry}");

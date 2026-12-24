@@ -1209,11 +1209,16 @@ fn fact_json_lines(block: &str) -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn ask_without_a_model_says_how_to_choose_one_and_does_nothing() {
+fn ask_without_a_model_prints_ranked_list_and_exits_1() {
     let s = stale_sandbox();
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 1);
-    assert!(out.is_empty());
+    assert!(out.contains("Needs attention (ranked):"), "{out}");
+    assert!(out.contains("old [uncommitted]"), "{out}");
+    assert!(
+        !out.contains("empty"),
+        "quiet/empty repos are not attention items: {out}"
+    );
     assert!(err.contains("no model is chosen"));
     assert!(err.contains("--model NAME"));
     assert!(err.contains("ollama list"));
@@ -1244,17 +1249,14 @@ fn a_dry_run_prints_the_default_question_and_real_facts() {
             .to_string()
         })
         .collect();
-    for want in [
-        "3 repositories were scanned.",
-        "old has 1 file uncommitted (0 staged, 0 unstaged, 1 untracked).",
-        "old has been quiet for 277 days since its last commit.",
-        "empty is an empty repository with no commits yet.",
-    ] {
-        assert!(
-            texts.contains(&want.to_string()),
-            "{want:?} missing from {texts:#?}"
-        );
-    }
+    assert_eq!(
+        texts,
+        vec!["old has 1 file uncommitted (0 staged, 0 unstaged, 1 untracked).".to_string()]
+    );
+    assert!(
+        !block.contains("quiet for"),
+        "quiet repos are excluded from attention items: {block}"
+    );
     assert!(
         !texts.iter().any(|t| t.starts_with("recent ")),
         "a healthy repo has no facts"
@@ -1281,7 +1283,14 @@ fn a_custom_question_appears_in_the_payload() {
 fn aliasing_keeps_real_names_out_of_the_payload_and_only_in_the_local_key() {
     let s = stale_sandbox();
     let (c, out, _) = go(
-        &["ask", "--dry-run", "--alias", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "Which projects are neglected?",
+            "--dry-run",
+            "--alias",
+            "--root",
+            &code_arg(&s),
+        ],
         &s.env(),
     );
     assert_eq!(c, 0);
@@ -1347,7 +1356,14 @@ fn online_facts_are_included_only_when_asked_for() {
     assert!(!payload_block(&offline).contains("pull request"));
 
     let (c, online, err) = go(
-        &["ask", "--dry-run", "--online", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "Which projects are neglected?",
+            "--dry-run",
+            "--online",
+            "--root",
+            &code_arg(&s),
+        ],
         &with_gh(&s, &gh),
     );
     assert_eq!(c, 0, "{err}");
@@ -1436,7 +1452,16 @@ fn ai_sandbox(srv: &FakeHttp) -> Sandbox {
 
 /// Ids of the facts, found by asking for a dry run: sentence -> "F3".
 fn fact_id(s: &Sandbox, sentence: &str) -> String {
-    let (_, out, _) = go(&["ask", "--dry-run", "--root", &code_arg(s)], &s.env());
+    let (_, out, _) = go(
+        &[
+            "ask",
+            "What is neglected?",
+            "--dry-run",
+            "--root",
+            &code_arg(s),
+        ],
+        &s.env(),
+    );
     for f in fact_json_lines(payload_block(&out)) {
         let text = format!(
             "{} {}",
@@ -1562,6 +1587,7 @@ fn the_answer_names_the_model_that_was_used() {
     let (c, out, _) = go(
         &[
             "ask",
+            "What is neglected?",
             "--model",
             "llama3.2:1b",
             "--root",
@@ -1607,6 +1633,7 @@ fn bad_statements_are_reported_and_good_ones_still_shown() {
     let (c, out, err) = go(
         &[
             "ask",
+            "What is neglected?",
             "--root",
             &code_arg(&s),
             "--config",
@@ -1629,16 +1656,16 @@ fn bad_statements_are_reported_and_good_ones_still_shown() {
 }
 
 #[test]
-fn a_garbage_reply_falls_back_to_the_measured_facts() {
+fn a_garbage_reply_falls_back_to_the_ranked_attention_list() {
     let srv = FakeHttp::serve(vec![generate(
         "Sure! Here is what I think: look at everything.",
     )]);
     let s = ai_sandbox(&srv);
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0);
-    assert!(out.starts_with("Measured facts:\n"), "{out}");
-    assert!(out.contains("old has been quiet for 277 days since its last commit.\n"));
-    assert!(out.contains("empty is an empty repository with no commits yet.\n"));
+    assert!(out.starts_with("Needs attention (ranked):\n"), "{out}");
+    assert!(out.contains("old [uncommitted]"), "{out}");
+    assert!(!out.contains("quiet for"), "{out}");
     assert!(!out.contains("Answered by"));
     assert!(
         err.contains("the model's answer could not be used: the reply contains no JSON object."),
@@ -1656,7 +1683,7 @@ fn a_reply_citing_invented_facts_never_shows_the_invented_claims() {
     let s = ai_sandbox(&srv);
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0);
-    assert!(out.starts_with("Measured facts:\n"));
+    assert!(out.starts_with("Needs attention (ranked):\n"), "{out}");
     assert!(!out.contains("500"));
     assert!(!out.contains("old is fine"));
     assert!(
@@ -1686,7 +1713,14 @@ fn with_aliasing_the_model_sees_only_aliases_and_the_answer_shows_real_names() {
         "old has 1 file uncommitted (0 staged, 0 unstaged, 1 untracked).",
     );
     let (_, dry, _) = go(
-        &["ask", "--dry-run", "--alias", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "What is neglected?",
+            "--dry-run",
+            "--alias",
+            "--root",
+            &code_arg(&s),
+        ],
         &s.env(),
     );
     let alias = dry
@@ -1702,6 +1736,7 @@ fn with_aliasing_the_model_sees_only_aliases_and_the_answer_shows_real_names() {
     let (c, out, err) = go(
         &[
             "ask",
+            "What is neglected?",
             "--alias",
             "--root",
             &code_arg(&s),
@@ -1780,7 +1815,8 @@ fn ollama_not_running_is_an_error_with_a_way_forward() {
     ));
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 1);
-    assert!(out.is_empty());
+    assert!(out.contains("Needs attention (ranked):"), "{out}");
+    assert!(out.contains("old [uncommitted]"), "{out}");
     assert!(
         err.contains(&format!("Ollama is not running on 127.0.0.1:{port}")),
         "{err}"
@@ -1797,7 +1833,8 @@ fn a_model_that_is_not_installed_says_how_to_pull_it() {
     let s = ai_sandbox(&srv);
     let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 1);
-    assert!(out.is_empty());
+    assert!(out.contains("Needs attention (ranked):"), "{out}");
+    assert!(out.contains("old [uncommitted]"), "{out}");
     assert!(err.contains("ollama pull qwen2.5:1.5b"), "{err}");
 }
 
@@ -1876,6 +1913,7 @@ fn rejected_statements_stay_hidden_unless_show_rejected_is_given() {
     let (c, out, err) = go(
         &[
             "ask",
+            "What is neglected?",
             "--root",
             &code_arg(&s),
             "--config",
@@ -1898,6 +1936,7 @@ fn rejected_statements_stay_hidden_unless_show_rejected_is_given() {
     let (_, out, err) = go(
         &[
             "ask",
+            "What is neglected?",
             "--show-rejected",
             "--root",
             &code_arg(&s),
@@ -1977,7 +2016,14 @@ fn with_accounts_set_a_clone_is_marked_and_its_activity_left_out() {
     let (s, gh) = clone_sandbox();
     s.write_config("[github]\naccounts = [\"STAKXX002\"]\n");
     let (c, out, err) = go(
-        &["ask", "--dry-run", "--online", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "Which projects are neglected?",
+            "--dry-run",
+            "--online",
+            "--root",
+            &code_arg(&s),
+        ],
         &with_gh(&s, &gh),
     );
     assert_eq!(c, 0, "{err}");
@@ -2036,7 +2082,13 @@ fn clones_are_recognised_without_going_online() {
     let (s, gh) = clone_sandbox();
     s.write_config("[github]\naccounts = [\"STAKXX002\"]\n");
     let (c, out, _) = go(
-        &["ask", "--dry-run", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "Which projects are neglected?",
+            "--dry-run",
+            "--root",
+            &code_arg(&s),
+        ],
         &with_gh(&s, &gh),
     );
     assert_eq!(c, 0);
@@ -2049,7 +2101,13 @@ fn account_names_in_the_config_match_without_regard_to_case() {
     let (s, gh) = clone_sandbox();
     s.write_config("[github]\naccounts = [\"stakxx002\"]\n");
     let (_, out, _) = go(
-        &["ask", "--dry-run", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "Which projects are neglected?",
+            "--dry-run",
+            "--root",
+            &code_arg(&s),
+        ],
         &with_gh(&s, &gh),
     );
     let facts = fact_lines(&out);
@@ -2061,7 +2119,14 @@ fn account_names_in_the_config_match_without_regard_to_case() {
 fn without_accounts_nothing_is_marked_and_a_tip_explains_why() {
     let (s, gh) = clone_sandbox();
     let (c, out, err) = go(
-        &["ask", "--dry-run", "--online", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "Which projects are neglected?",
+            "--dry-run",
+            "--online",
+            "--root",
+            &code_arg(&s),
+        ],
         &with_gh(&s, &gh),
     );
     assert_eq!(c, 0);
@@ -2141,7 +2206,10 @@ const ONE_GOOD: &str = r#"{"statements":[{"text":"old has been quiet for 277 day
 #[test]
 fn a_streamed_answer_prints_exactly_what_a_whole_answer_would() {
     let (s, id, _srv) = streaming_setup(ONE_GOOD, "stop");
-    let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    let (c, out, err) = go(
+        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &s.env(),
+    );
     assert_eq!(c, 0, "{err}");
     assert_eq!(
         out,
@@ -2153,7 +2221,10 @@ fn a_streamed_answer_prints_exactly_what_a_whole_answer_would() {
 fn a_cut_off_answer_shows_its_finished_statements_and_says_so() {
     let cut = r#"{"statements":[{"text":"old has been quiet for 277 days since its last commit.","cites":["{ID}"]},{"text":"recent has"#;
     let (s, id, _srv) = streaming_setup(cut, "length");
-    let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    let (c, out, err) = go(
+        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &s.env(),
+    );
     assert_eq!(c, 0, "{err}");
     assert!(
         out.starts_with(&format!(
@@ -2172,7 +2243,10 @@ fn a_cut_off_answer_shows_its_finished_statements_and_says_so() {
 #[test]
 fn a_cut_off_answer_with_nothing_finished_falls_back_to_the_facts() {
     let (s, _, _srv) = streaming_setup(r#"{"statements":[{"text":"old has"#, "length");
-    let (c, out, err) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    let (c, out, err) = go(
+        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &s.env(),
+    );
     assert_eq!(c, 0);
     assert!(out.starts_with("Measured facts:\n"));
     assert!(err.contains("cut off"), "{err}");
@@ -2181,13 +2255,19 @@ fn a_cut_off_answer_with_nothing_finished_falls_back_to_the_facts() {
 #[test]
 fn on_a_terminal_the_answer_is_typed_but_the_text_is_identical() {
     let (s, _, _srv) = streaming_setup(ONE_GOOD, "stop");
-    let (_, plain, _) = go(&["ask", "--root", &code_arg(&s)], &s.env());
+    let (_, plain, _) = go(
+        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &s.env(),
+    );
 
     let (s, _, _srv) = streaming_setup(ONE_GOOD, "stop");
     let mut env = s.env();
     env.stdout_is_tty = true;
     let t = std::time::Instant::now();
-    let (c, typed, err) = go(&["ask", "--root", &code_arg(&s)], &env);
+    let (c, typed, err) = go(
+        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &env,
+    );
     let took = t.elapsed();
     assert_eq!(c, 0, "{err}");
     assert_eq!(typed, plain);
@@ -2209,7 +2289,10 @@ fn animation_can_be_turned_off_and_is_off_when_output_is_not_a_terminal() {
     let mut env = s.env();
     env.stdout_is_tty = true;
     let t = std::time::Instant::now();
-    let (c, out, _) = go(&["ask", "--root", &code_arg(&s)], &env);
+    let (c, out, _) = go(
+        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &env,
+    );
     assert_eq!(c, 0);
     assert!(out.contains("Answered by"));
     assert!(
