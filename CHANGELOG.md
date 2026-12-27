@@ -101,3 +101,7 @@ repository's commit history (`0.0.1`).
   (`MAX_NETWORK_WORKERS = 8`) with notifications fetched in parallel, and
   added delayed single-line progress output on stderr TTY.
 - Skipped `.history` folders during discovery by default.
+- Added the offline, read-only no-args `ares` "today" view (`Pick up` with
+  conflicts first, `Needs you` reusing the attention ranking capped at 5 other
+  repositories, one-line remaining count, and a setup hint when no scan roots
+  are configured), keeping `ares help` and `--help` unchanged.
