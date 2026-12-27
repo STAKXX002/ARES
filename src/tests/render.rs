@@ -1028,3 +1028,332 @@ fn singular_counts_render_correctly_in_changes_history_and_index() {
     assert!(hist.contains("(1 file, since"), "{hist}");
     assert!(hist.contains("(1 commit, since"), "{hist}");
 }
+
+fn st_full(
+    branch: &str,
+    staged: usize,
+    unstaged: usize,
+    untracked: usize,
+    conflicted: usize,
+    ahead: Option<u32>,
+    behind: Option<u32>,
+) -> RepoState {
+    RepoState {
+        branch: Some(branch.into()),
+        detached: false,
+        unborn: false,
+        upstream: ahead.or(behind).map(|_| format!("origin/{branch}")),
+        ahead,
+        behind,
+        staged,
+        unstaged,
+        untracked,
+        conflicted,
+        changed_files: staged + unstaged + untracked + conflicted,
+    }
+}
+
+fn visible_cols(line: &str) -> usize {
+    let mut len = 0usize;
+    let mut in_esc = false;
+    for ch in line.chars() {
+        if in_esc {
+            if ch == 'm' {
+                in_esc = false;
+            }
+        } else if ch == '\x1b' {
+            in_esc = true;
+        } else {
+            len += 1;
+        }
+    }
+    len
+}
+
+#[test]
+fn today_picks_most_recent_dirty_or_unpushed_and_caps_needs_you_at_five() {
+    let now = 10_000_000u64;
+    let reports = vec![
+        // Clean and behind — must NOT be Pick up even with newest commit.
+        rep(
+            "behind-newest",
+            Ok(st_full("main", 0, 0, 0, 0, Some(0), Some(5))),
+        ),
+        // Dirty, older commit.
+        rep(
+            "dirty-old",
+            Ok(st_full("dev", 0, 3, 1, 0, Some(0), Some(0))),
+        ),
+        // Unpushed, newest eligible commit -> Pick up!
+        rep(
+            "pick-me",
+            Ok(st_full("feat/x", 1, 0, 0, 0, Some(2), Some(0))),
+        ),
+        // Five more needing attention + one overflow + one clean + one unreadable.
+        rep("c1", Ok(st_full("main", 0, 0, 0, 1, Some(0), Some(0)))),
+        rep("u1", Ok(st_full("main", 0, 0, 0, 0, Some(4), Some(0)))),
+        rep("d1", Ok(st_full("main", 0, 2, 0, 0, Some(0), Some(0)))),
+        rep("d2", Ok(st_full("main", 0, 1, 0, 0, Some(0), Some(0)))),
+        rep("b1", Ok(st_full("main", 0, 0, 0, 0, Some(0), Some(2)))),
+        rep(
+            "clean-one",
+            Ok(st_full("main", 0, 0, 0, 0, Some(0), Some(0))),
+        ),
+        rep("broken", Err("cannot read".into())),
+    ];
+    let last_commits = vec![
+        Ok(Some(now - 60)),    // behind-newest
+        Ok(Some(now - 7200)),  // dirty-old
+        Ok(Some(now - 1800)),  // pick-me (30 min ago)
+        Ok(Some(now - 10000)), // c1
+        Ok(Some(now - 10000)), // u1
+        Ok(Some(now - 10000)), // d1
+        Ok(Some(now - 10000)), // d2
+        Ok(Some(now - 10000)), // b1
+        Ok(Some(now - 10000)), // clean-one
+        Err("unreadable".into()),
+    ];
+    let attn = crate::attention::build(&reports, None, None);
+    let out = crate::render::today_styled(
+        &reports,
+        &last_commits,
+        &attn,
+        &[],
+        now,
+        crate::style::Style::plain(),
+    );
+
+    assert!(
+        out.contains("Pick up\n  pick-me  feat/x  30 minutes ago"),
+        "{out}"
+    );
+    assert!(out.contains("2 unpushed commits, 1 staged"), "{out}");
+
+    let needs_section = out.split("Needs you\n").nth(1).unwrap();
+    let needs_rows: Vec<&str> = needs_section
+        .lines()
+        .take_while(|l| !l.trim().is_empty())
+        .collect();
+    assert_eq!(needs_rows.len(), 5, "{out}");
+    assert!(
+        !needs_section
+            .split("\n\n")
+            .next()
+            .unwrap()
+            .contains("pick-me"),
+        "{out}"
+    );
+    assert!(
+        needs_rows[0].contains("c1") && needs_rows[0].contains("conflict"),
+        "{out}"
+    );
+    assert!(
+        needs_rows[1].contains("u1") && needs_rows[1].contains("unpushed"),
+        "{out}"
+    );
+    assert!(needs_rows[2].contains("dirty-old"), "{out}");
+    assert!(needs_rows[3].contains("d1"), "{out}");
+    assert!(needs_rows[4].contains("d2"), "{out}");
+    // 10 total - (1 pick + 5 needs you) = 4 remaining: behind-newest, b1 (2 attn), broken (1 unreadable), clean-one (1 clean)
+    assert!(
+        out.contains("4 more repositories (2 needing attention, 1 unreadable, 1 clean)."),
+        "{out}"
+    );
+}
+
+#[test]
+fn today_conflicted_pick_lists_conflict_first_and_never_as_uncommitted() {
+    let now = 10_000_000u64;
+    // Conflicted only: staged/unstaged/untracked are all 0.
+    let conflict_only = vec![rep(
+        "merge-mess",
+        Ok(st_full("main", 0, 0, 0, 2, Some(0), Some(0))),
+    )];
+    let attn = crate::attention::build(&conflict_only, None, None);
+    let out = crate::render::today_styled(
+        &conflict_only,
+        &[Ok(Some(now - 120))],
+        &attn,
+        &[],
+        now,
+        crate::style::Style::plain(),
+    );
+    assert!(out.contains("2 conflicted files"), "{out}");
+    assert!(!out.contains("uncommitted"), "{out}");
+    assert!(out.contains("Needs you: nothing else."), "{out}");
+    assert!(out.contains("No other repositories."), "{out}");
+    assert!(
+        !attn.items[0].local_summary.contains("uncommitted"),
+        "{attn:?}"
+    );
+
+    // Conflicted + unpushed + unstaged: conflict must appear before unpushed and modified.
+    let mixed = vec![rep(
+        "mixed-conflict",
+        Ok(st_full("topic", 0, 3, 0, 1, Some(2), Some(0))),
+    )];
+    let attn_mixed = crate::attention::build(&mixed, None, None);
+    let out_mixed = crate::render::today_styled(
+        &mixed,
+        &[Ok(Some(now - 120))],
+        &attn_mixed,
+        &[],
+        now,
+        crate::style::Style::plain(),
+    );
+    let i_conf = out_mixed.find("1 conflicted file").unwrap();
+    let i_unp = out_mixed.find("2 unpushed commits").unwrap();
+    let i_mod = out_mixed.find("3 modified").unwrap();
+    assert!(i_conf < i_unp && i_unp < i_mod, "{out_mixed}");
+}
+
+#[test]
+fn today_empty_needs_you_says_nothing_else_only_when_no_problems() {
+    let now = 10_000_000u64;
+    // All clean, no errors.
+    let clean_only = vec![rep(
+        "alpha",
+        Ok(st_full("main", 0, 0, 0, 0, Some(0), Some(0))),
+    )];
+    let attn = crate::attention::build(&clean_only, None, None);
+    let out = crate::render::today_styled(
+        &clean_only,
+        &[Ok(Some(now - 60))],
+        &attn,
+        &[],
+        now,
+        crate::style::Style::plain(),
+    );
+    assert!(
+        out.contains("Pick up: none (all repositories are clean and pushed)."),
+        "{out}"
+    );
+    assert!(out.contains("Needs you: nothing else."), "{out}");
+    assert!(out.contains("1 more repository (1 clean)."), "{out}");
+
+    // Pick exists, one unreadable repo -> must NOT say "nothing else".
+    let with_unreadable = vec![
+        rep("pick", Ok(st_full("main", 0, 1, 0, 0, Some(0), Some(0)))),
+        rep("broken", Err("fatal".into())),
+    ];
+    let attn_u = crate::attention::build(&with_unreadable, None, None);
+    let out_u = crate::render::today_styled(
+        &with_unreadable,
+        &[Ok(Some(now - 60)), Err("fatal".into())],
+        &attn_u,
+        &[],
+        now,
+        crate::style::Style::plain(),
+    );
+    assert!(!out_u.contains("nothing else"), "{out_u}");
+    assert!(
+        out_u.contains("Needs you: none among other readable repositories."),
+        "{out_u}"
+    );
+    assert!(
+        out_u.contains("1 more repository (1 unreadable)."),
+        "{out_u}"
+    );
+
+    // All readable repos clean, but scan error occurred -> must NOT say "nothing else" or "all repositories are clean".
+    let scan_errs = vec![(PathBuf::from("/nope"), "permission denied".into())];
+    let out_e = crate::render::today_styled(
+        &clean_only,
+        &[Ok(Some(now - 60))],
+        &attn,
+        &scan_errs,
+        now,
+        crate::style::Style::plain(),
+    );
+    assert!(!out_e.contains("nothing else"), "{out_e}");
+    assert!(!out_e.contains("all repositories are clean"), "{out_e}");
+    assert!(out_e.contains("warning: could not read /nope"), "{out_e}");
+}
+
+#[test]
+fn today_sanitizes_before_colour_respects_no_color_and_fits_80_cols() {
+    let now = 10_000_000u64;
+    let reports = vec![
+        rep(
+            "very-long-repository-name-for-wrapping\x1b[31m\u{202e}",
+            Ok(st_full(
+                "feature/very-long-branch-name\x1b[32m",
+                12,
+                34,
+                56,
+                3,
+                Some(9),
+                Some(0),
+            )),
+        ),
+        rep(
+            "other-very-long-repository-name-here",
+            Ok(st_full("main", 0, 11, 22, 0, Some(0), Some(0))),
+        ),
+    ];
+    let last_commits = vec![Ok(Some(now - 3600)), Ok(Some(now - 7200))];
+    let attn = crate::attention::build(&reports, None, None);
+
+    let colored = crate::render::today_styled(
+        &reports,
+        &last_commits,
+        &attn,
+        &[],
+        now,
+        crate::style::Style::from_flags(true, false, false, true),
+    );
+    assert!(!colored.contains("\u{202e}"), "{colored:?}");
+    assert!(
+        !colored.contains("\x1b[32m"),
+        "raw branch ESC leaked: {colored:?}"
+    );
+    assert!(
+        colored.contains("\x1b[1;31m✖"),
+        "conflict badge should be colored: {colored:?}"
+    );
+    for line in colored.lines() {
+        assert!(
+            visible_cols(line) <= 80,
+            "line exceeds 80 cols ({}): {line}",
+            visible_cols(line)
+        );
+    }
+
+    let no_color = crate::render::today_styled(
+        &reports,
+        &last_commits,
+        &attn,
+        &[],
+        now,
+        crate::style::Style::from_flags(true, true, false, true),
+    );
+    assert!(
+        !no_color.contains("\x1b["),
+        "NO_COLOR must suppress ANSI: {no_color:?}"
+    );
+    assert!(
+        no_color.contains('✖'),
+        "NO_COLOR must keep Unicode symbols: {no_color:?}"
+    );
+}
+
+#[test]
+fn today_tie_breaks_some_timestamp_over_none_then_name() {
+    let now = 10_000_000u64;
+    let reports = vec![
+        rep("no-commits", Ok(st_full("main", 0, 1, 0, 0, None, None))),
+        rep("zeta", Ok(st_full("main", 0, 1, 0, 0, None, None))),
+        rep("alpha", Ok(st_full("main", 0, 1, 0, 0, None, None))),
+    ];
+    let last_commits = vec![Ok(None), Ok(Some(now - 500)), Ok(Some(now - 500))];
+    let attn = crate::attention::build(&reports, None, None);
+    let out = crate::render::today_styled(
+        &reports,
+        &last_commits,
+        &attn,
+        &[],
+        now,
+        crate::style::Style::plain(),
+    );
+    assert!(out.contains("Pick up\n  alpha  main"), "{out}");
+}

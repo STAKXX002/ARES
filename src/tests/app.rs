@@ -2407,3 +2407,214 @@ fn the_ui_animate_setting_is_shown_validated_and_defaults_on() {
     assert_eq!(c, 1);
     assert!(err.contains("true or false"), "{err}");
 }
+
+fn commit_at(dir: &Path, msg: &str, epoch_secs: u64) {
+    let date = format!("{epoch_secs} +0000");
+    let out = std::process::Command::new("git")
+        .args([
+            "-C",
+            &dir.to_string_lossy(),
+            "commit",
+            "--allow-empty",
+            "-m",
+            msg,
+        ])
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn today_with_no_configured_roots_prints_setup_hint_and_exits_0() {
+    let s = Sandbox::new();
+    let (c, out, err) = go(&[], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(out.contains("[scan]"), "{out}");
+    assert!(out.contains("roots = [\"~/code\"]"), "{out}");
+    assert!(out.contains("ares repos ~/code"), "{out}");
+    assert!(out.contains("ares help"), "{out}");
+    assert!(!s.db().exists(), "bare ares must never create ares.db");
+}
+
+#[test]
+fn today_help_and_dash_help_remain_unchanged() {
+    let s = Sandbox::new();
+    let expected = crate::cli::help_text();
+    for args in [&["help"][..], &["--help"][..], &["-h"][..]] {
+        let (c, out, err) = go(args, &s.env());
+        assert_eq!(c, 0);
+        assert!(err.is_empty());
+        assert_eq!(out, expected);
+    }
+}
+
+#[test]
+fn today_runs_offline_without_ai_or_db_and_caps_needs_you() {
+    let s = Sandbox::new();
+    let now = s.env().now_secs;
+
+    // 1 clean repo, 1 dirty older, 1 dirty newer (pick), 6 more dirty repos.
+    let clean = s.repo("clean");
+    commit_at(&clean, "clean", now - 60);
+
+    let older = s.repo("older");
+    commit_at(&older, "old", now - 7200);
+    fs::write(older.join("a.txt"), "dirty\n").unwrap();
+
+    let newest = s.repo("newest");
+    commit_at(&newest, "new", now - 600);
+    fs::write(newest.join("b.txt"), "dirty\n").unwrap();
+
+    for i in 1..=6 {
+        let r = s.repo(&format!("extra-{i}"));
+        commit_at(&r, "extra", now - 10_000 - i * 100);
+        fs::write(r.join("c.txt"), "dirty\n").unwrap();
+    }
+
+    let gh = FakeGh::new(&[]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"missing:1b\"\nollama_port = 1\n",
+        s.code().display()
+    ));
+    let (c, out, err) = go(&[], &with_gh(&s, &gh));
+    assert_eq!(c, 0, "{err}");
+    assert!(gh.calls().is_empty(), "today must never call gh");
+    assert!(!s.db().exists(), "today must never create ares.db");
+    assert!(out.contains("Pick up\n  newest"), "{out}");
+    assert!(out.contains("1 untracked"), "{out}");
+    let needs = out.split("Needs you\n").nth(1).unwrap();
+    let rows: Vec<&str> = needs.lines().take_while(|l| !l.trim().is_empty()).collect();
+    assert_eq!(rows.len(), 5, "{out}");
+    assert!(
+        out.contains("3 more repositories (2 needing attention, 1 clean)."),
+        "{out}"
+    );
+
+    // Existing database must remain byte-for-byte unchanged.
+    let (sc, _, _) = go(&["scan", &code_arg(&s)], &s.env());
+    assert_eq!(sc, 0);
+    let before = fs::read(s.db()).unwrap();
+    let (c2, _, _) = go(&[], &s.env());
+    assert_eq!(c2, 0);
+    let after = fs::read(s.db()).unwrap();
+    assert_eq!(
+        before, after,
+        "today must never modify an existing database"
+    );
+}
+
+#[test]
+fn today_conflicted_repo_end_to_end_shows_conflict_first() {
+    let s = Sandbox::new();
+    let r = s.repo("conflict-repo");
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&r)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .unwrap();
+        out.status.success()
+    };
+    fs::write(r.join("shared.txt"), "base\n").unwrap();
+    assert!(run_git(&["add", "shared.txt"]));
+    assert!(run_git(&["commit", "-m", "base"]));
+    assert!(run_git(&["checkout", "-b", "other"]));
+    fs::write(r.join("shared.txt"), "from other\n").unwrap();
+    assert!(run_git(&["commit", "-am", "other"]));
+    assert!(run_git(&["checkout", "-"]));
+    fs::write(r.join("shared.txt"), "from main\n").unwrap();
+    assert!(run_git(&["commit", "-am", "main"]));
+    // Merge creates a real conflict (exit code non-zero expected).
+    let _ = run_git(&["merge", "other"]);
+
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    let (c, out, err) = go(&[], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Pick up\n  conflict-repo"), "{out}");
+    assert!(out.contains("1 conflicted file"), "{out}");
+    assert!(!out.contains("uncommitted"), "{out}");
+    assert!(out.contains("Needs you: nothing else."), "{out}");
+}
+
+#[test]
+fn today_respects_github_accounts_for_behind_only_clones() {
+    let s = Sandbox::new();
+    let clone = s.repo("third-party");
+    let remote_dir = s.root.path().join("bare.git");
+    let ok = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    ok(&["init", "--bare", &remote_dir.to_string_lossy()]);
+    ok(&[
+        "-C",
+        &clone.to_string_lossy(),
+        "remote",
+        "add",
+        "origin",
+        &remote_dir.to_string_lossy(),
+    ]);
+    ok(&[
+        "-C",
+        &clone.to_string_lossy(),
+        "push",
+        "-u",
+        "origin",
+        "HEAD",
+    ]);
+    // Push one extra commit from another clone, then fetch so `clone` is behind only.
+    let pusher = s.root.path().join("pusher");
+    ok(&[
+        "clone",
+        &remote_dir.to_string_lossy(),
+        &pusher.to_string_lossy(),
+    ]);
+    commit_at(&pusher, "upstream commit", s.env().now_secs - 60);
+    ok(&["-C", &pusher.to_string_lossy(), "push"]);
+    ok(&["-C", &clone.to_string_lossy(), "fetch"]);
+    // Point origin at another GitHub account after fetching.
+    ok(&[
+        "-C",
+        &clone.to_string_lossy(),
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/someone-else/third-party.git",
+    ]);
+
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[github]\naccounts = [\"my-account\"]\n",
+        s.code().display()
+    ));
+    let (c, out, err) = go(&[], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Needs you: nothing else."), "{out}");
+    assert!(!out.contains("behind"), "{out}");
+}
