@@ -99,6 +99,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
     };
 
     match inv.command {
+        Command::Today => cmd_today(&inv.global, env, out, err),
         Command::Help => {
             let _ = write!(out, "{}", cli::help_text());
             0
@@ -333,6 +334,88 @@ fn scan(global: &Global, args: &ReposArgs, env: &Env, err: &mut dyn Write) -> Re
         reports,
         errors: p.found.errors,
     })
+}
+
+fn cmd_today(global: &Global, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let (cfg, path, _) = match load_config(global, env) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = writeln!(err, "ares: {e}");
+            return 1;
+        }
+    };
+    if let Err(e) = resolve_voice(global, &cfg) {
+        let _ = writeln!(err, "ares: {e}");
+        return 2;
+    }
+    if cfg.scan.roots.is_empty() {
+        let where_ = path
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "your config file".to_string());
+        let _ = writeln!(out, "No scan roots configured yet.");
+        let _ = writeln!(out, "Add roots to {where_}:");
+        let _ = writeln!(out);
+        let _ = writeln!(out, "  [scan]");
+        let _ = writeln!(out, "  roots = [\"~/code\"]");
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "Or run `ares repos ~/code`. Use `ares help` for all commands."
+        );
+        return 0;
+    }
+
+    let found = discovery::discover(&cfg.scan.roots, &cfg.scan_options());
+    let timeout = cfg.git_timeout();
+    let workers = cfg.git.max_parallel;
+    let check_accounts = !cfg.github.accounts.is_empty();
+
+    let fused = {
+        let progress = StderrProgress::new("Scanning repositories", env.stderr_is_tty);
+        let cb = |d: usize, t: usize| progress.update(d, t);
+        let res = repo::par_map_progress(
+            &found.repos,
+            workers,
+            |path| {
+                let rep = repo::inspect(path, timeout);
+                let last = repo::last_commit_time(path, timeout);
+                let origin = if check_accounts {
+                    let remote = repo::remote_report(path, timeout);
+                    repo::origin_of(&remote.remote, &cfg.github.accounts)
+                } else {
+                    repo::Origin::Unknown
+                };
+                (rep, last, origin)
+            },
+            Some(&cb),
+        );
+        progress.finish();
+        res
+    };
+
+    let mut reports = Vec::with_capacity(fused.len());
+    let mut last_commits = Vec::with_capacity(fused.len());
+    let mut origins = Vec::with_capacity(fused.len());
+    for (rep, last, origin) in fused {
+        reports.push(rep);
+        last_commits.push(last);
+        origins.push(origin);
+    }
+    let origin_slice = check_accounts.then_some(origins.as_slice());
+    let attn = attention::build(&reports, None, origin_slice);
+    let _ = write!(
+        out,
+        "{}",
+        render::today_styled(
+            &reports,
+            &last_commits,
+            &attn,
+            &found.errors,
+            env.now_secs,
+            env.style(),
+        )
+    );
+    0
 }
 
 fn cmd_repos(

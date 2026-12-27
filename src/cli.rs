@@ -14,6 +14,7 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    Today,
     Help,
     Version,
     Config,
@@ -539,7 +540,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
     } else if version {
         Command::Version
     } else if rest.is_empty() {
-        Command::Help
+        Command::Today
     } else {
         match rest[0].as_str() {
             "help" => Command::Help,

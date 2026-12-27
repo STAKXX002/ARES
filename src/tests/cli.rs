@@ -14,8 +14,8 @@ fn err(s: &str) -> String {
 }
 
 #[test]
-fn no_arguments_shows_help() {
-    assert_eq!(cmd(""), Command::Help);
+fn no_arguments_shows_today() {
+    assert_eq!(cmd(""), Command::Today);
 }
 
 #[test]

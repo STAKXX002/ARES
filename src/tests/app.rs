@@ -90,7 +90,12 @@ fn code_arg(s: &Sandbox) -> String {
 #[test]
 fn help_and_version_succeed_with_clean_stderr() {
     let s = Sandbox::new();
-    let (c, out, err) = go(&[], &s.env());
+    let (c, out, err) = go(&["help"], &s.env());
+    assert_eq!(c, 0);
+    assert!(out.contains("USAGE:"));
+    assert!(err.is_empty());
+
+    let (c, out, err) = go(&["--help"], &s.env());
     assert_eq!(c, 0);
     assert!(out.contains("USAGE:"));
     assert!(err.is_empty());

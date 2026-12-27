@@ -89,6 +89,36 @@ pub struct AttentionReport {
     pub unreadable: Vec<String>,
 }
 
+/// Format non-zero uncommitted counts (`staged`, `modified`, `untracked`).
+/// Falls back to total `changed_files` only when the repository is not conflicted,
+/// so a conflicted repo never reads as ordinary uncommitted work.
+pub(crate) fn format_uncommitted_counts(s: &crate::repo::RepoState) -> Option<String> {
+    if s.changed_files == 0 {
+        return None;
+    }
+    let mut counts: Vec<String> = Vec::new();
+    if s.staged > 0 {
+        counts.push(format!("{} staged", s.staged));
+    }
+    if s.unstaged > 0 {
+        counts.push(format!("{} modified", s.unstaged));
+    }
+    if s.untracked > 0 {
+        counts.push(format!("{} untracked", s.untracked));
+    }
+    if !counts.is_empty() {
+        Some(counts.join(", "))
+    } else if s.conflicted == 0 {
+        Some(plural(
+            s.changed_files,
+            "uncommitted file",
+            "uncommitted files",
+        ))
+    } else {
+        None
+    }
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -276,22 +306,10 @@ pub fn build(
                 plural(unpushed, "commit", "commits")
             ));
         }
+        if let Some(desc) = format_uncommitted_counts(state) {
+            local_parts.push(desc);
+        }
         if uncommitted > 0 {
-            let mut counts: Vec<String> = Vec::new();
-            if state.staged > 0 {
-                counts.push(format!("{} staged", state.staged));
-            }
-            if state.unstaged > 0 {
-                counts.push(format!("{} modified", state.unstaged));
-            }
-            if state.untracked > 0 {
-                counts.push(format!("{} untracked", state.untracked));
-            }
-            if !counts.is_empty() {
-                local_parts.push(counts.join(", "));
-            } else {
-                local_parts.push(plural(uncommitted, "uncommitted file", "uncommitted files"));
-            }
             safe_parts.push(format!(
                 "has {} uncommitted ({} staged, {} unstaged, {} untracked)",
                 plural(uncommitted, "file", "files"),
@@ -390,7 +408,7 @@ const ATTENTION_MAX_COLS: usize = 80;
 const MAX_REPO_COL: usize = 18;
 const MIN_DETAILS_COL: usize = 20;
 
-fn truncate_plain(s: &str, max_chars: usize, unicode: bool) -> String {
+pub(crate) fn truncate_plain(s: &str, max_chars: usize, unicode: bool) -> String {
     let chars: Vec<char> = s.chars().collect();
     if chars.len() <= max_chars {
         return s.to_string();

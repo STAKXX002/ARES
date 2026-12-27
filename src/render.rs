@@ -5,6 +5,7 @@
 //! voice may add a headline, a footer, and short notes under notable
 //! repositories, but it cannot alter the fact lines.
 
+use crate::attention::{self, AttentionReport};
 use crate::changes::{Change, Changes};
 use crate::gh::activity::{Activity, CiState, SyncState};
 use crate::gh::notifications::{Notification, NotificationList};
@@ -13,7 +14,7 @@ use crate::index::{DuplicateReport, IndexReport};
 use crate::repo::{RecentReport, Remote, RemoteReport, RepoReport, RepoState};
 use crate::stale::StaleReport;
 use crate::store::{FileSearchHit, ScanRecord};
-use crate::style::{pad_right, Role, Style, Symbol};
+use crate::style::{pad_right, wrap_lines, Role, Style, Symbol};
 use crate::timefmt;
 use crate::voice::{seed_from, Summary, Voice};
 use std::path::PathBuf;
@@ -514,6 +515,268 @@ pub fn stale(
     join_lines(out)
 }
 
+/// Maximum number of additional repositories shown under "Needs you".
+const TODAY_MAX_NEEDS_YOU: usize = 5;
+const TODAY_MAX_COLS: usize = 80;
+const TODAY_MAX_REPO_COL: usize = 18;
+const TODAY_MAX_BRANCH_COL: usize = 16;
+const TODAY_MIN_DETAILS_COL: usize = 20;
+
+fn pick_up_details(s: &RepoState, style: Style) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    // Always list conflicts first so a conflicted repo never reads as ordinary uncommitted work.
+    if s.conflicted > 0 {
+        parts.push(style.badge(
+            Symbol::Conflict,
+            &format!(
+                "{} conflicted {}",
+                s.conflicted,
+                if s.conflicted == 1 { "file" } else { "files" }
+            ),
+        ));
+    }
+    if s.has_unpushed() {
+        let n = s.ahead.unwrap_or(0) as u64;
+        parts.push(style.badge(
+            Symbol::Unpushed,
+            &format!(
+                "{} unpushed {}",
+                n,
+                if n == 1 { "commit" } else { "commits" }
+            ),
+        ));
+    }
+    if let Some(counts) = attention::format_uncommitted_counts(s) {
+        parts.push(counts);
+    }
+    parts.join(", ")
+}
+
+fn select_pick_up<'a>(
+    reports: &'a [RepoReport],
+    last_commits: &[Result<Option<u64>, String>],
+) -> Option<(usize, &'a RepoReport, &'a RepoState, Option<u64>)> {
+    let mut best: Option<(usize, &'a RepoReport, &'a RepoState, Option<u64>)> = None;
+    for (i, r) in reports.iter().enumerate() {
+        let Ok(s) = &r.state else { continue };
+        if s.conflicted == 0 && !s.is_dirty() && !s.has_unpushed() {
+            continue;
+        }
+        let ts = last_commits
+            .get(i)
+            .and_then(|res| res.as_ref().ok().copied().flatten());
+        let better = match best {
+            None => true,
+            Some((_, br, _, bts)) => (ts.is_some(), ts.unwrap_or(0))
+                .cmp(&(bts.is_some(), bts.unwrap_or(0)))
+                .then_with(|| br.name.cmp(&r.name))
+                .then_with(|| br.path.cmp(&r.path))
+                .is_gt(),
+        };
+        if better {
+            best = Some((i, r, s, ts));
+        }
+    }
+    best
+}
+
+fn repo_word(n: usize) -> &'static str {
+    if n == 1 {
+        "repository"
+    } else {
+        "repositories"
+    }
+}
+
+/// Render the offline no-args `today` view:
+/// 1. "Pick up": the repo with uncommitted, unpushed, or conflicted work and
+///    the newest commit (conflicts listed first).
+/// 2. "Needs you": up to 5 other repos in `attention::build` order.
+/// 3. One summary line counting the remaining repositories.
+pub fn today_styled(
+    reports: &[RepoReport],
+    last_commits: &[Result<Option<u64>, String>],
+    attn: &AttentionReport,
+    scan_errors: &[(PathBuf, String)],
+    now: u64,
+    style: Style,
+) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let has_problems = !attn.unreadable.is_empty() || !scan_errors.is_empty();
+
+    let pick = select_pick_up(reports, last_commits);
+    if let Some((_, r, s, ts)) = pick {
+        out.push("Pick up".to_string());
+        let raw_name = clean(&r.name);
+        let raw_branch = clean(&s.branch_label());
+        let ago = ts.map(|t| timefmt::ago(now, t)).unwrap_or_default();
+        let name_str = attention::truncate_plain(&raw_name, TODAY_MAX_REPO_COL, style.unicode);
+        let branch_str =
+            attention::truncate_plain(&raw_branch, TODAY_MAX_BRANCH_COL, style.unicode);
+        let prefix = if ago.is_empty() {
+            format!("  {name_str}  {branch_str}  ")
+        } else {
+            format!("  {name_str}  {branch_str}  {ago}  ")
+        };
+        let prefix_w = prefix.chars().count();
+        let safe_name = style.paint_untrusted(&name_str, Role::Cyan);
+        let styled_prefix = if ago.is_empty() {
+            format!("  {safe_name}  {branch_str}  ")
+        } else {
+            format!("  {safe_name}  {branch_str}  {ago}  ")
+        };
+        let styled_details = pick_up_details(s, style);
+        if prefix_w + strip_ansi_len(&styled_details) <= TODAY_MAX_COLS {
+            out.push(format!("{styled_prefix}{styled_details}"));
+        } else {
+            let wrap_w = TODAY_MAX_COLS.saturating_sub(4).max(TODAY_MIN_DETAILS_COL);
+            let indent = "    ";
+            out.push(styled_prefix.trim_end().to_string());
+            let plain_details = pick_up_details(
+                s,
+                Style {
+                    color: false,
+                    unicode: style.unicode,
+                },
+            );
+            for (li, line) in wrap_lines(&plain_details, wrap_w).into_iter().enumerate() {
+                if li == 0 && s.conflicted > 0 && style.color {
+                    let g = Symbol::Conflict.as_str(style.unicode);
+                    if let Some(rest) = line.strip_prefix(g) {
+                        out.push(format!("{indent}{}{rest}", style.paint(g, Role::RedBold)));
+                        continue;
+                    }
+                }
+                out.push(format!("{indent}{line}"));
+            }
+        }
+    } else if has_problems {
+        out.push("Pick up: none among readable repositories.".to_string());
+    } else {
+        out.push("Pick up: none (all repositories are clean and pushed).".to_string());
+    }
+
+    let pick_path = pick.map(|(_, r, _, _)| r.path.as_path());
+    let others: Vec<_> = attn
+        .items
+        .iter()
+        .filter(|item| pick_path != Some(item.path.as_path()))
+        .collect();
+    let needs_you: Vec<_> = others.iter().take(TODAY_MAX_NEEDS_YOU).copied().collect();
+
+    out.push(String::new());
+    if needs_you.is_empty() {
+        if has_problems {
+            out.push("Needs you: none among other readable repositories.".to_string());
+        } else {
+            out.push("Needs you: nothing else.".to_string());
+        }
+    } else {
+        out.push("Needs you".to_string());
+        let num_w = needs_you.len().to_string().len().max(1);
+        let type_w = needs_you
+            .iter()
+            .map(|i| {
+                let g = i.priority.symbol().as_str(style.unicode);
+                format!("{g} {}", i.priority.short_label()).chars().count()
+            })
+            .max()
+            .unwrap_or(0)
+            .max(4);
+        let fixed_w = 2 + num_w + 2 + 2 + type_w + 2;
+        let avail = TODAY_MAX_COLS.saturating_sub(fixed_w);
+        let needed_repo = needs_you
+            .iter()
+            .map(|i| clean(&i.name).chars().count())
+            .max()
+            .unwrap_or(0)
+            .max(4);
+        let needed_details = needs_you
+            .iter()
+            .map(|i| clean(&i.local_summary).chars().count())
+            .max()
+            .unwrap_or(0)
+            .max(7);
+        let repo_w = if needed_repo + needed_details <= avail {
+            needed_repo
+        } else {
+            let max_with_min = avail
+                .saturating_sub(TODAY_MIN_DETAILS_COL)
+                .max(TODAY_MAX_REPO_COL);
+            needed_repo
+                .min(max_with_min)
+                .min(avail.saturating_sub(7))
+                .max(4)
+        };
+        let prefix_w = fixed_w + repo_w;
+        let details_w = TODAY_MAX_COLS.saturating_sub(prefix_w).max(7);
+        let cont_indent = " ".repeat(prefix_w);
+
+        for (idx, item) in needs_you.iter().enumerate() {
+            let num = pad_right(&(idx + 1).to_string(), num_w);
+            let safe_name = attention::truncate_plain(&clean(&item.name), repo_w, style.unicode);
+            let repo_cell = pad_right(&safe_name, repo_w);
+            let type_cell =
+                style.badge_padded(item.priority.symbol(), item.priority.short_label(), type_w);
+            let wrapped = wrap_lines(&item.local_summary, details_w);
+            out.push(format!("  {num}  {repo_cell}  {type_cell}  {}", wrapped[0]));
+            for line in &wrapped[1..] {
+                out.push(format!("{cont_indent}{line}"));
+            }
+        }
+    }
+
+    let shown = usize::from(pick.is_some()) + needs_you.len();
+    let remaining = reports.len().saturating_sub(shown);
+    let more_attn = others.len().saturating_sub(needs_you.len());
+    let unreadable = attn.unreadable.len();
+    let clean_other = remaining.saturating_sub(more_attn + unreadable);
+
+    out.push(String::new());
+    if remaining == 0 {
+        out.push("No other repositories.".to_string());
+    } else {
+        let mut breakdown = Vec::new();
+        if more_attn > 0 {
+            breakdown.push(format!("{more_attn} needing attention"));
+        }
+        if unreadable > 0 {
+            breakdown.push(format!("{unreadable} unreadable"));
+        }
+        if clean_other > 0 {
+            breakdown.push(format!("{clean_other} clean"));
+        }
+        if breakdown.is_empty() {
+            out.push(format!("{remaining} more {}.", repo_word(remaining)));
+        } else {
+            out.push(format!(
+                "{remaining} more {} ({}).",
+                repo_word(remaining),
+                breakdown.join(", ")
+            ));
+        }
+    }
+
+    push_scan_warnings(&mut out, scan_errors);
+    join_lines(out)
+}
+
+fn strip_ansi_len(s: &str) -> usize {
+    let mut len = 0usize;
+    let mut in_esc = false;
+    for ch in s.chars() {
+        if in_esc {
+            if ch == 'm' {
+                in_esc = false;
+            }
+        } else if ch == '\x1b' {
+            in_esc = true;
+        } else {
+            len += 1;
+        }
+    }
+    len
+}
 /// How many repository names to list per attention group.
 const MAX_LISTED: usize = 8;
 
