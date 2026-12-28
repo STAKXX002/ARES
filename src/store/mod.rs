@@ -170,6 +170,13 @@ impl From<rusqlite::Error> for StoreError {
     }
 }
 
+/// A saved per-repository next-step note with its last-updated timestamp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoNote {
+    pub text: String,
+    pub updated_at: u64,
+}
+
 /// A recorded scan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanRecord {
@@ -387,14 +394,28 @@ impl Store {
         }
     }
 
-    /// Load all saved notes keyed by canonical repository path.
-    pub fn load_notes(&self) -> Result<HashMap<String, String>, StoreError> {
-        let mut stmt = self.conn.prepare("SELECT path, note FROM repo_notes")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    /// Load all saved notes with timestamps, keyed by canonical repository path.
+    pub fn load_notes(&self) -> Result<HashMap<String, RepoNote>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path, note, updated_at FROM repo_notes")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?;
         let mut out = HashMap::new();
         for row in rows {
-            let (raw_path, note) = row?;
-            out.insert(canonical_repo_key(Path::new(&raw_path)), note);
+            let (raw_path, text, updated_at) = row?;
+            out.insert(
+                canonical_repo_key(Path::new(&raw_path)),
+                RepoNote {
+                    text,
+                    updated_at: updated_at.max(0) as u64,
+                },
+            );
         }
         Ok(out)
     }

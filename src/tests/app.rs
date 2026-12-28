@@ -2465,21 +2465,29 @@ fn today_runs_offline_without_ai_or_db_and_caps_needs_you() {
     let now = s.env().now_secs;
 
     // 1 clean repo, 1 dirty older, 1 dirty newer (pick), 6 more dirty repos.
+    let old_mtime = |p: &Path, secs: u64| {
+        let f = fs::File::open(p).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
+    };
     let clean = s.repo("clean");
     commit_at(&clean, "clean", now - 60);
 
     let older = s.repo("older");
     commit_at(&older, "old", now - 7200);
     fs::write(older.join("a.txt"), "dirty\n").unwrap();
+    old_mtime(&older.join("a.txt"), now - 7200);
 
     let newest = s.repo("newest");
     commit_at(&newest, "new", now - 600);
     fs::write(newest.join("b.txt"), "dirty\n").unwrap();
+    old_mtime(&newest.join("b.txt"), now - 600);
 
     for i in 1..=6 {
         let r = s.repo(&format!("extra-{i}"));
         commit_at(&r, "extra", now - 10_000 - i * 100);
         fs::write(r.join("c.txt"), "dirty\n").unwrap();
+        old_mtime(&r.join("c.txt"), now - 10_000 - i * 100);
     }
 
     let gh = FakeGh::new(&[]);
@@ -2667,10 +2675,11 @@ fn note_save_show_replace_clear_and_never_touches_repo() {
     assert_eq!(c, 0);
     assert_eq!(out.trim(), "second step");
 
-    // Clean repo still appears in bare `ares` under Noted.
+    // Clean repo with a note is eligible for Pick up and always appears in bare `ares`.
     let (c, today, err) = go(&[], &s.env());
     assert_eq!(c, 0, "{err}");
-    assert!(today.contains("\nNoted\n"), "{today}");
+    assert!(today.contains("Pick up\n  proj"), "{today}");
+    assert!(today.contains("(clean)"), "{today}");
     assert!(today.contains("note: second step"), "{today}");
 
     // Clear.

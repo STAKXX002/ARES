@@ -13,7 +13,7 @@ use crate::history::HistoryReport;
 use crate::index::{DuplicateReport, IndexReport};
 use crate::repo::{RecentReport, Remote, RemoteReport, RepoReport, RepoState};
 use crate::stale::StaleReport;
-use crate::store::{FileSearchHit, ScanRecord};
+use crate::store::{FileSearchHit, RepoNote, ScanRecord};
 use crate::style::{pad_right, wrap_lines, Role, Style, Symbol};
 use crate::timefmt;
 use crate::voice::{seed_from, Summary, Voice};
@@ -553,29 +553,89 @@ fn pick_up_details(s: &RepoState, style: Style) -> String {
     parts.join(", ")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ActivityKind {
+    Commit,
+    File,
+    Note,
+}
+
+impl ActivityKind {
+    fn label(self) -> &'static str {
+        match self {
+            ActivityKind::Note => "noted",
+            ActivityKind::File => "edited",
+            ActivityKind::Commit => "committed",
+        }
+    }
+}
+
+fn latest_activity(
+    note: Option<&RepoNote>,
+    file_mtime: Option<u64>,
+    commit_ts: Option<u64>,
+    now: u64,
+) -> Option<(u64, ActivityKind)> {
+    let mut best: Option<(u64, ActivityKind)> = None;
+    for candidate in [
+        commit_ts.map(|t| (t, ActivityKind::Commit)),
+        file_mtime.map(|t| (t.min(now), ActivityKind::File)),
+        note.map(|n| (n.updated_at, ActivityKind::Note)),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if best.is_none_or(|b| candidate >= b) {
+            best = Some(candidate);
+        }
+    }
+    best
+}
+
+type PickUp<'a> = (
+    usize,
+    &'a RepoReport,
+    &'a RepoState,
+    Option<(u64, ActivityKind)>,
+);
+
 fn select_pick_up<'a>(
     reports: &'a [RepoReport],
+    file_mtimes: &[Option<u64>],
     last_commits: &[Result<Option<u64>, String>],
-) -> Option<(usize, &'a RepoReport, &'a RepoState, Option<u64>)> {
-    let mut best: Option<(usize, &'a RepoReport, &'a RepoState, Option<u64>)> = None;
+    notes: &HashMap<PathBuf, RepoNote>,
+    now: u64,
+) -> Option<PickUp<'a>> {
+    let mut best: Option<PickUp<'a>> = None;
     for (i, r) in reports.iter().enumerate() {
         let Ok(s) = &r.state else { continue };
-        if s.conflicted == 0 && !s.is_dirty() && !s.has_unpushed() {
+        let note = notes.get(&r.path);
+        if s.conflicted == 0 && !s.is_dirty() && !s.has_unpushed() && note.is_none() {
             continue;
         }
-        let ts = last_commits
+        let commit_ts = last_commits
             .get(i)
             .and_then(|res| res.as_ref().ok().copied().flatten());
+        let file_mtime = file_mtimes.get(i).copied().flatten();
+        let activity = latest_activity(note, file_mtime, commit_ts, now);
         let better = match best {
             None => true,
-            Some((_, br, _, bts)) => (ts.is_some(), ts.unwrap_or(0))
-                .cmp(&(bts.is_some(), bts.unwrap_or(0)))
+            Some((_, br, _, bact)) => (
+                activity.is_some(),
+                activity.map(|(t, _)| t).unwrap_or(0),
+                activity.map(|(_, k)| k),
+            )
+                .cmp(&(
+                    bact.is_some(),
+                    bact.map(|(t, _)| t).unwrap_or(0),
+                    bact.map(|(_, k)| k),
+                ))
                 .then_with(|| br.name.cmp(&r.name))
                 .then_with(|| br.path.cmp(&r.path))
                 .is_gt(),
         };
         if better {
-            best = Some((i, r, s, ts));
+            best = Some((i, r, s, activity));
         }
     }
     best
@@ -618,17 +678,19 @@ fn push_note_lines(out: &mut Vec<String>, raw_note: &str, indent_w: usize, style
 }
 
 /// Render the offline no-args `today` view:
-/// 1. "Pick up": the repo with uncommitted, unpushed, or conflicted work and
-///    the newest commit (conflicts listed first), with its note if any.
+/// 1. "Pick up": the repo with the latest note, changed/untracked file edit,
+///    or commit activity (conflicts listed first), with its note if any.
 /// 2. "Needs you": up to 5 other repos in `attention::build` order, with notes.
 /// 3. "Noted": any other repo with a saved note (including clean/pushed repos
 ///    and noted repos ranked below the top 5).
 /// 4. One summary line counting the remaining repositories.
+#[allow(clippy::too_many_arguments)]
 pub fn today_styled(
     reports: &[RepoReport],
+    file_mtimes: &[Option<u64>],
     last_commits: &[Result<Option<u64>, String>],
     attn: &AttentionReport,
-    notes: &HashMap<PathBuf, String>,
+    notes: &HashMap<PathBuf, RepoNote>,
     scan_errors: &[(PathBuf, String)],
     now: u64,
     style: Style,
@@ -636,28 +698,35 @@ pub fn today_styled(
     let mut out: Vec<String> = Vec::new();
     let has_problems = !attn.unreadable.is_empty() || !scan_errors.is_empty();
 
-    let pick = select_pick_up(reports, last_commits);
-    if let Some((_, r, s, ts)) = pick {
+    let pick = select_pick_up(reports, file_mtimes, last_commits, notes, now);
+    if let Some((_, r, s, activity)) = pick {
         out.push("Pick up".to_string());
         let raw_name = clean(&r.name);
         let raw_branch = clean(&s.branch_label());
-        let ago = ts.map(|t| timefmt::ago(now, t)).unwrap_or_default();
+        let when = activity
+            .map(|(t, kind)| format!("{} {}", kind.label(), timefmt::ago(now, t)))
+            .unwrap_or_default();
         let name_str = attention::truncate_plain(&raw_name, TODAY_MAX_REPO_COL, style.unicode);
         let branch_str =
             attention::truncate_plain(&raw_branch, TODAY_MAX_BRANCH_COL, style.unicode);
-        let prefix = if ago.is_empty() {
+        let prefix = if when.is_empty() {
             format!("  {name_str}  {branch_str}  ")
         } else {
-            format!("  {name_str}  {branch_str}  {ago}  ")
+            format!("  {name_str}  {branch_str}  {when}  ")
         };
         let prefix_w = prefix.chars().count();
         let safe_name = style.paint_untrusted(&name_str, Role::Cyan);
-        let styled_prefix = if ago.is_empty() {
+        let styled_prefix = if when.is_empty() {
             format!("  {safe_name}  {branch_str}  ")
         } else {
-            format!("  {safe_name}  {branch_str}  {ago}  ")
+            format!("  {safe_name}  {branch_str}  {when}  ")
         };
-        let styled_details = pick_up_details(s, style);
+        let raw_details = pick_up_details(s, style);
+        let styled_details = if raw_details.is_empty() {
+            style.paint("(clean)", Role::Dim)
+        } else {
+            raw_details
+        };
         if prefix_w + strip_ansi_len(&styled_details) <= TODAY_MAX_COLS {
             out.push(format!("{styled_prefix}{styled_details}"));
         } else {
@@ -683,7 +752,7 @@ pub fn today_styled(
             }
         }
         if let Some(note) = notes.get(&r.path) {
-            push_note_lines(&mut out, note, 4, style);
+            push_note_lines(&mut out, &note.text, 4, style);
         }
     } else if has_problems {
         out.push("Pick up: none among readable repositories.".to_string());
@@ -759,7 +828,7 @@ pub fn today_styled(
                 out.push(format!("{cont_indent}{line}"));
             }
             if let Some(note) = notes.get(&item.path) {
-                push_note_lines(&mut out, note, 2 + num_w + 2, style);
+                push_note_lines(&mut out, &note.text, 2 + num_w + 2, style);
             }
         }
     }
@@ -775,7 +844,7 @@ pub fn today_styled(
             if pick_path == Some(p) || needs_paths.contains(p) {
                 return None;
             }
-            notes.get(&r.path).map(|n| (r, n.as_str()))
+            notes.get(&r.path).map(|n| (r, n.text.as_str()))
         })
         .collect();
     let noted_paths: HashSet<&std::path::Path> =

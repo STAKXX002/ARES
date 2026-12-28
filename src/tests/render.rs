@@ -1116,6 +1116,7 @@ fn today_picks_most_recent_dirty_or_unpushed_and_caps_needs_you_at_five() {
     let attn = crate::attention::build(&reports, None, None);
     let out = crate::render::today_styled(
         &reports,
+        &[],
         &last_commits,
         &attn,
         &std::collections::HashMap::new(),
@@ -1125,7 +1126,7 @@ fn today_picks_most_recent_dirty_or_unpushed_and_caps_needs_you_at_five() {
     );
 
     assert!(
-        out.contains("Pick up\n  pick-me  feat/x  30 minutes ago"),
+        out.contains("Pick up\n  pick-me  feat/x  committed 30 minutes ago"),
         "{out}"
     );
     assert!(out.contains("2 unpushed commits, 1 staged"), "{out}");
@@ -1173,6 +1174,7 @@ fn today_conflicted_pick_lists_conflict_first_and_never_as_uncommitted() {
     let attn = crate::attention::build(&conflict_only, None, None);
     let out = crate::render::today_styled(
         &conflict_only,
+        &[],
         &[Ok(Some(now - 120))],
         &attn,
         &std::collections::HashMap::new(),
@@ -1197,6 +1199,7 @@ fn today_conflicted_pick_lists_conflict_first_and_never_as_uncommitted() {
     let attn_mixed = crate::attention::build(&mixed, None, None);
     let out_mixed = crate::render::today_styled(
         &mixed,
+        &[],
         &[Ok(Some(now - 120))],
         &attn_mixed,
         &std::collections::HashMap::new(),
@@ -1221,6 +1224,7 @@ fn today_empty_needs_you_says_nothing_else_only_when_no_problems() {
     let attn = crate::attention::build(&clean_only, None, None);
     let out = crate::render::today_styled(
         &clean_only,
+        &[],
         &[Ok(Some(now - 60))],
         &attn,
         &std::collections::HashMap::new(),
@@ -1243,6 +1247,7 @@ fn today_empty_needs_you_says_nothing_else_only_when_no_problems() {
     let attn_u = crate::attention::build(&with_unreadable, None, None);
     let out_u = crate::render::today_styled(
         &with_unreadable,
+        &[],
         &[Ok(Some(now - 60)), Err("fatal".into())],
         &attn_u,
         &std::collections::HashMap::new(),
@@ -1264,6 +1269,7 @@ fn today_empty_needs_you_says_nothing_else_only_when_no_problems() {
     let scan_errs = vec![(PathBuf::from("/nope"), "permission denied".into())];
     let out_e = crate::render::today_styled(
         &clean_only,
+        &[],
         &[Ok(Some(now - 60))],
         &attn,
         &std::collections::HashMap::new(),
@@ -1302,6 +1308,7 @@ fn today_sanitizes_before_colour_respects_no_color_and_fits_80_cols() {
 
     let colored = crate::render::today_styled(
         &reports,
+        &[],
         &last_commits,
         &attn,
         &std::collections::HashMap::new(),
@@ -1328,6 +1335,7 @@ fn today_sanitizes_before_colour_respects_no_color_and_fits_80_cols() {
 
     let no_color = crate::render::today_styled(
         &reports,
+        &[],
         &last_commits,
         &attn,
         &std::collections::HashMap::new(),
@@ -1357,6 +1365,7 @@ fn today_tie_breaks_some_timestamp_over_none_then_name() {
     let attn = crate::attention::build(&reports, None, None);
     let out = crate::render::today_styled(
         &reports,
+        &[],
         &last_commits,
         &attn,
         &std::collections::HashMap::new(),
@@ -1395,16 +1404,30 @@ fn today_shows_notes_under_pick_up_needs_you_and_noted_clean_repos() {
         .collect();
     let attn = crate::attention::build(&reports, None, None);
     let mut notes = std::collections::HashMap::new();
-    notes.insert(PathBuf::from("/r/pick"), "push after review".to_string());
-    notes.insert(PathBuf::from("/r/c1"), "resolve merge conflict".to_string());
+    let rn = |text: &str, updated_at: u64| crate::store::RepoNote {
+        text: text.to_string(),
+        updated_at,
+    };
+    notes.insert(
+        PathBuf::from("/r/pick"),
+        rn("push after review", now - 9000),
+    );
+    notes.insert(
+        PathBuf::from("/r/c1"),
+        rn("resolve merge conflict", now - 9000),
+    );
     notes.insert(
         PathBuf::from("/r/overflow-noted"),
-        "pull before release".to_string(),
+        rn("pull before release", now - 9000),
     );
-    notes.insert(PathBuf::from("/r/clean-noted"), "tag v1.0 next".to_string());
+    notes.insert(
+        PathBuf::from("/r/clean-noted"),
+        rn("tag v1.0 next", now - 9000),
+    );
 
     let out = crate::render::today_styled(
         &reports,
+        &[],
         &last_commits,
         &attn,
         &notes,
@@ -1442,12 +1465,16 @@ fn today_sanitizes_and_wraps_notes_within_80_cols_before_colour() {
     let mut notes = std::collections::HashMap::new();
     notes.insert(
         PathBuf::from("/r/alpha"),
-        format!("bad \x1b[31m\u{202e}text {}", "word ".repeat(35)),
+        crate::store::RepoNote {
+            text: format!("bad \x1b[31m\u{202e}text {}", "word ".repeat(35)),
+            updated_at: now - 30,
+        },
     );
     let attn = crate::attention::build(&reports, None, None);
 
     let colored = crate::render::today_styled(
         &reports,
+        &[],
         &[Ok(Some(now - 60))],
         &attn,
         &notes,
@@ -1457,8 +1484,10 @@ fn today_sanitizes_and_wraps_notes_within_80_cols_before_colour() {
     );
     assert!(!colored.contains("\u{202e}"), "{colored:?}");
     assert!(!colored.contains("\x1b[31m"), "{colored:?}");
+    assert!(colored.contains("Pick up\n"), "{colored}");
+    assert!(colored.contains("noted just now"), "{colored}");
+    assert!(colored.contains("(clean)"), "{colored}");
     assert!(colored.contains("Needs you: nothing else."), "{colored}");
-    assert!(colored.contains("\nNoted\n"), "{colored}");
     for line in colored.lines() {
         assert!(
             visible_cols(line) <= 80,
@@ -1469,6 +1498,7 @@ fn today_sanitizes_and_wraps_notes_within_80_cols_before_colour() {
 
     let no_color = crate::render::today_styled(
         &reports,
+        &[],
         &[Ok(Some(now - 60))],
         &attn,
         &notes,

@@ -55,7 +55,8 @@ pub(super) fn cmd_today(
             &found.repos,
             workers,
             |path| {
-                let rep = repo::inspect(path, timeout);
+                let (rep, mtime) =
+                    repo::inspect_with_mtime(path, timeout, repo::MAX_STAT_FILES_PER_REPO);
                 let last = repo::last_commit_time(path, timeout);
                 let origin = if check_accounts {
                     let remote = repo::remote_report(path, timeout);
@@ -63,7 +64,7 @@ pub(super) fn cmd_today(
                 } else {
                     repo::Origin::Unknown
                 };
-                (rep, last, origin)
+                (rep, mtime, last, origin)
             },
             Some(&cb),
         );
@@ -72,10 +73,12 @@ pub(super) fn cmd_today(
     };
 
     let mut reports = Vec::with_capacity(fused.len());
+    let mut file_mtimes = Vec::with_capacity(fused.len());
     let mut last_commits = Vec::with_capacity(fused.len());
     let mut origins = Vec::with_capacity(fused.len());
-    for (rep, last, origin) in fused {
+    for (rep, mtime, last, origin) in fused {
         reports.push(rep);
+        file_mtimes.push(mtime);
         last_commits.push(last);
         origins.push(origin);
     }
@@ -115,6 +118,7 @@ pub(super) fn cmd_today(
         "{}",
         render::today_styled(
             &reports,
+            &file_mtimes,
             &last_commits,
             &attn,
             &repo_notes,

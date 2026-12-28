@@ -100,6 +100,49 @@ impl RepoReport {
     }
 }
 
+/// Maximum number of changed/untracked paths statted per repository in `today`.
+pub const MAX_STAT_FILES_PER_REPO: usize = 200;
+
+/// Return the newest modification time (Unix epoch seconds) among at most
+/// `max_files` changed or untracked paths from `status`.
+/// Never follows symlinks, rejects absolute or `..` paths, and skips deleted files.
+pub fn latest_changed_mtime(repo_path: &Path, status: &Status, max_files: usize) -> Option<u64> {
+    let mut latest: Option<u64> = None;
+    let paths = status
+        .entries
+        .iter()
+        .map(|e| e.path.as_str())
+        .chain(status.untracked.iter().map(String::as_str))
+        .take(max_files);
+    for rel in paths {
+        let rel_path = Path::new(rel);
+        if rel_path.is_absolute()
+            || !rel_path
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(repo_path.join(rel_path)) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        let Ok(secs) = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+        else {
+            continue;
+        };
+        latest = Some(latest.map_or(secs, |prev| prev.max(secs)));
+    }
+    latest
+}
+
 /// Inspect one repository by running read-only git and parsing the result.
 /// Failures are captured in the report rather than aborting the whole scan.
 pub fn inspect(path: &Path, timeout: Duration) -> RepoReport {
@@ -108,6 +151,24 @@ pub fn inspect(path: &Path, timeout: Duration) -> RepoReport {
         .and_then(|raw| status::parse(&raw).map_err(|e| format!("could not parse git output: {e}")))
         .map(|s| RepoState::from_status(&s));
     RepoReport::new(path, state)
+}
+
+/// Like [`inspect`], also returning the latest modification time across at most
+/// `max_stat_files` changed or untracked entries (without following symlinks).
+pub fn inspect_with_mtime(
+    path: &Path,
+    timeout: Duration,
+    max_stat_files: usize,
+) -> (RepoReport, Option<u64>) {
+    let mut latest_mtime = None;
+    let state = runner::run(path, Query::Status, timeout)
+        .map_err(|e| e.to_string())
+        .and_then(|raw| status::parse(&raw).map_err(|e| format!("could not parse git output: {e}")))
+        .map(|s| {
+            latest_mtime = latest_changed_mtime(path, &s, max_stat_files);
+            RepoState::from_status(&s)
+        });
+    (RepoReport::new(path, state), latest_mtime)
 }
 
 /// Upper bound on worker threads, whatever the caller asks for.

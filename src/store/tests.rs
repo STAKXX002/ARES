@@ -656,8 +656,9 @@ fn notes_upsert_replace_clear_and_match_canonical_path() {
     let all = s.load_notes().unwrap();
     assert_eq!(all.len(), 1);
     assert_eq!(
-        all.get(&canonical_repo_key(&repo)).map(String::as_str),
-        Some("updated note")
+        all.get(&canonical_repo_key(&repo))
+            .map(|n| (n.text.as_str(), n.updated_at)),
+        Some(("updated note", 20))
     );
     assert!(s.clear_note(&via_link).unwrap());
     assert!(!s.clear_note(&repo).unwrap());
