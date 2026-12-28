@@ -664,3 +664,45 @@ fn notes_upsert_replace_clear_and_match_canonical_path() {
     assert!(!s.clear_note(&repo).unwrap());
     assert_eq!(s.get_note(&repo).unwrap(), None);
 }
+
+#[test]
+fn v3_database_upgrades_to_v4_preserving_notes_and_open_read_only_stays_v3() {
+    let t = TempDir::new();
+    let db = t.path().join("v3.db");
+    {
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch(MIGRATIONS[0]).unwrap();
+        c.execute_batch(MIGRATIONS[1]).unwrap();
+        c.execute_batch(MIGRATIONS[2]).unwrap();
+        c.execute_batch("PRAGMA user_version = 3;").unwrap();
+        c.execute(
+            "INSERT INTO repo_notes (path, note, updated_at) VALUES ('/r/webshop', 'kept', 42)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let before = fs::read(&db).unwrap();
+    let (ro, ver) = Store::open_read_only(&db).unwrap().unwrap();
+    assert_eq!(ver, 3);
+    assert_eq!(
+        ro.get_note(Path::new("/r/webshop")).unwrap().as_deref(),
+        Some("kept")
+    );
+    drop(ro);
+    assert_eq!(fs::read(&db).unwrap(), before);
+
+    let mut s = Store::open(&db).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 4);
+    assert_eq!(
+        s.get_note(Path::new("/r/webshop")).unwrap().as_deref(),
+        Some("kept")
+    );
+    s.apply_alert_updates(&[("/r/webshop".into(), "conflict", 100)], &[])
+        .unwrap();
+    for i in 1..=4 {
+        s.record_scan_keeping(100 + i, &[ok("webshop", 1, Some(1))], 2)
+            .unwrap();
+    }
+    assert_eq!(s.load_alert_state().unwrap().len(), 1);
+}
