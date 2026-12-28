@@ -35,7 +35,9 @@ fn main() {
         .collect();
     let env = app::Env::from_process();
     let stdout = io::stdout();
-    let stderr = io::stderr();
-    let code = app::run(&args, &env, &mut stdout.lock(), &mut stderr.lock());
+    // Do not hold stderr's global lock across app::run: worker threads write
+    // live TTY progress directly to io::stderr() via StderrProgress.
+    let mut stderr = io::stderr();
+    let code = app::run(&args, &env, &mut stdout.lock(), &mut stderr);
     std::process::exit(code);
 }
