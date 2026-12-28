@@ -65,6 +65,7 @@ Then:
 ```bash
 ares                          # today view (offline, read-only, no AI)
 ares note "Finish docs"       # save/replace next-step note for current repo
+ares note -r webshop "Ship"   # manage a note from any directory (--repo / -r)
 ares note                     # show the saved note
 ares note --clear             # remove the saved note
 ares repos --dirty            # list repositories with uncommitted changes

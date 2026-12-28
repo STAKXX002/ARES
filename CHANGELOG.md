@@ -107,6 +107,10 @@ repository's commit history (`0.0.1`).
   are configured), keeping `ares help` and `--help` unchanged.
 - Fixed a deadlock when `StderrProgress` wrote to a TTY while `main()` held
   `stderr.lock()`.
+- Added `--repo NAME` / `-r NAME` to `ares note` to show, save, or clear notes
+  from any directory, matching discovered repositories case-insensitively with
+  unique-prefix support, listing paths when ambiguous, and suggesting close
+  names when unmatched.
 - Added per-repository next-step notes (`ares note [TEXT | --clear]`, schema
   v3 standalone `repo_notes` table, 200-char limit, canonical path matching,
   never pruned with scans, never sent to AI/GitHub, warning when outside scan
