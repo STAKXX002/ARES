@@ -160,6 +160,7 @@ fn symlink_root_is_not_followed() {
 
 #[test]
 fn resolve_repo_matches_exact_case_insensitive_and_unique_prefix() {
+    let cwd = Path::new("/other");
     let repos = vec![
         PathBuf::from("/code/webshop"),
         PathBuf::from("/code/webshop-admin"),
@@ -168,22 +169,23 @@ fn resolve_repo_matches_exact_case_insensitive_and_unique_prefix() {
     ];
     // Exact match beats longer prefix.
     assert_eq!(
-        resolve_repo_by_name("WEBSHOP", &repos),
+        resolve_repo_by_name("WEBSHOP", &repos, cwd),
         Ok(PathBuf::from("/code/webshop"))
     );
     // Unique prefix matches ignoring case.
     assert_eq!(
-        resolve_repo_by_name("chess", &repos),
+        resolve_repo_by_name("chess", &repos, cwd),
         Ok(PathBuf::from("/code/chess-bot"))
     );
     assert_eq!(
-        resolve_repo_by_name("weather", &repos),
+        resolve_repo_by_name("weather", &repos, cwd),
         Ok(PathBuf::from("/code/Weather-CLI"))
     );
 }
 
 #[test]
 fn resolve_repo_reports_ambiguous_prefix_and_duplicate_exact_names() {
+    let cwd = Path::new("/other");
     let repos = vec![
         PathBuf::from("/a/webshop"),
         PathBuf::from("/b/webshop"),
@@ -191,14 +193,14 @@ fn resolve_repo_reports_ambiguous_prefix_and_duplicate_exact_names() {
         PathBuf::from("/code/blog-engine"),
     ];
     assert_eq!(
-        resolve_repo_by_name("webshop", &repos),
+        resolve_repo_by_name("webshop", &repos, cwd),
         Err(RepoMatchError::Ambiguous(vec![
             PathBuf::from("/a/webshop"),
             PathBuf::from("/b/webshop"),
         ]))
     );
     assert_eq!(
-        resolve_repo_by_name("blog", &repos),
+        resolve_repo_by_name("blog", &repos, cwd),
         Err(RepoMatchError::Ambiguous(vec![
             PathBuf::from("/code/blog-api"),
             PathBuf::from("/code/blog-engine"),
@@ -208,19 +210,20 @@ fn resolve_repo_reports_ambiguous_prefix_and_duplicate_exact_names() {
 
 #[test]
 fn resolve_repo_suggests_close_names_on_no_match() {
+    let cwd = Path::new("/other");
     let repos = vec![
         PathBuf::from("/code/webshop"),
         PathBuf::from("/code/blog-engine"),
         PathBuf::from("/code/chess-bot"),
         PathBuf::from("/code/weather-cli"),
     ];
-    match resolve_repo_by_name("webshpo", &repos) {
+    match resolve_repo_by_name("webshpo", &repos, cwd) {
         Err(RepoMatchError::NotFound { suggestions }) => {
             assert_eq!(suggestions.first().map(String::as_str), Some("webshop"));
         }
         other => panic!("expected NotFound, got {other:?}"),
     }
-    match resolve_repo_by_name("engine", &repos) {
+    match resolve_repo_by_name("engine", &repos, cwd) {
         Err(RepoMatchError::NotFound { suggestions }) => {
             assert!(
                 suggestions.contains(&"blog-engine".to_string()),
@@ -229,7 +232,7 @@ fn resolve_repo_suggests_close_names_on_no_match() {
         }
         other => panic!("expected NotFound, got {other:?}"),
     }
-    match resolve_repo_by_name("zzzzzzzz", &repos) {
+    match resolve_repo_by_name("zzzzzzzz", &repos, cwd) {
         Err(RepoMatchError::NotFound { suggestions }) => {
             assert!(suggestions.is_empty(), "{suggestions:?}");
         }

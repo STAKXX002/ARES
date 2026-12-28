@@ -112,11 +112,81 @@ fn edit_distance(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
-/// Match `query` against discovered repository names, ignoring case.
-/// Exact matches win over prefix matches; multiple matches return `Ambiguous`;
-/// no match returns `NotFound` with close name suggestions.
-pub fn resolve_repo_by_name(query: &str, repos: &[PathBuf]) -> Result<PathBuf, RepoMatchError> {
-    let q = query.trim().to_lowercase();
+fn repo_key(path: &Path) -> String {
+    std::fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn normalized_components_lower(path: &Path) -> Vec<String> {
+    path.components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(os) => Some(os.to_string_lossy().to_lowercase()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Match `query` against discovered repository paths and names.
+///
+/// If `query` contains a path separator (or is `.` / `..`), first try exact
+/// canonical path equality relative to `cwd`, then case-insensitive trailing
+/// path-component suffix matching. Otherwise match by repository basename
+/// (exact case-insensitive, then unique prefix, then close suggestions).
+pub fn resolve_repo_by_name(
+    query: &str,
+    repos: &[PathBuf],
+    cwd: &Path,
+) -> Result<PathBuf, RepoMatchError> {
+    let trimmed = query.trim();
+    if trimmed.contains('/') || trimmed == "." || trimmed == ".." {
+        let candidate = Path::new(trimmed);
+        let abs = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            cwd.join(candidate)
+        };
+        let target_key = repo_key(&abs);
+        let exact_path: Vec<PathBuf> = repos
+            .iter()
+            .filter(|r| repo_key(r) == target_key)
+            .cloned()
+            .collect();
+        if exact_path.len() == 1 {
+            return Ok(exact_path.into_iter().next().expect("len checked"));
+        }
+        if exact_path.len() > 1 {
+            let mut sorted = exact_path;
+            sorted.sort();
+            return Err(RepoMatchError::Ambiguous(sorted));
+        }
+
+        let q_parts = normalized_components_lower(candidate);
+        if !q_parts.is_empty() {
+            let mut suffix_matches: Vec<PathBuf> = repos
+                .iter()
+                .filter(|r| {
+                    let r_parts = normalized_components_lower(r);
+                    r_parts.len() >= q_parts.len()
+                        && r_parts[r_parts.len() - q_parts.len()..] == q_parts[..]
+                })
+                .cloned()
+                .collect();
+            if suffix_matches.len() == 1 {
+                return Ok(suffix_matches.pop().expect("len checked"));
+            }
+            if suffix_matches.len() > 1 {
+                suffix_matches.sort();
+                return Err(RepoMatchError::Ambiguous(suffix_matches));
+            }
+        }
+        return Err(RepoMatchError::NotFound {
+            suggestions: Vec::new(),
+        });
+    }
+
+    let q = trimmed.to_lowercase();
     let mut exact: Vec<PathBuf> = Vec::new();
     let mut prefix: Vec<PathBuf> = Vec::new();
 
@@ -174,6 +244,28 @@ pub fn resolve_repo_by_name(query: &str, repos: &[PathBuf]) -> Result<PathBuf, R
         }
     }
     Err(RepoMatchError::NotFound { suggestions })
+}
+
+/// Return the shortest selector string that resolves uniquely to `target`
+/// among `all_repos` when evaluated from `cwd`, falling back to the full path.
+pub fn unique_selector(target: &Path, all_repos: &[PathBuf], cwd: &Path) -> String {
+    let target_key = repo_key(target);
+    let parts: Vec<String> = target
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(os) => Some(os.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    for n in 1..=parts.len() {
+        let cand = parts[parts.len() - n..].join("/");
+        if let Ok(resolved) = resolve_repo_by_name(&cand, all_repos, cwd) {
+            if repo_key(&resolved) == target_key {
+                return cand;
+            }
+        }
+    }
+    target.to_string_lossy().into_owned()
 }
 
 /// Discover repositories under each of `roots`.

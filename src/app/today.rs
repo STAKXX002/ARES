@@ -144,6 +144,17 @@ fn sanitize_note_input(raw: &str) -> Result<String, String> {
     Ok(cleaned)
 }
 
+fn shell_quote(s: &str) -> String {
+    let safe = !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./=:@+".contains(&b));
+    if safe {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
 pub(super) fn cmd_note(
     global: &Global,
     args: &NoteArgs,
@@ -158,6 +169,16 @@ pub(super) fn cmd_note(
             return 1;
         }
     };
+    let validated_note = match &args.text {
+        Some(raw) => match sanitize_note_input(raw) {
+            Ok(n) => Some(n),
+            Err(e) => {
+                let _ = writeln!(err, "ares: {e}");
+                return 2;
+            }
+        },
+        None => None,
+    };
     let (repo_root, via_repo_flag) = if let Some(query) = &args.repo {
         if cfg.scan.roots.is_empty() {
             let _ = writeln!(
@@ -167,14 +188,28 @@ pub(super) fn cmd_note(
             return 1;
         }
         let found = discovery::discover(&cfg.scan.roots, &cfg.scan_options());
-        match discovery::resolve_repo_by_name(query, &found.repos) {
+        match discovery::resolve_repo_by_name(query, &found.repos, &env.cwd) {
             Ok(path) => (path, true),
             Err(discovery::RepoMatchError::Ambiguous(paths)) => {
                 let clean_q = crate::redact::clean_terminal(query, '?');
                 let _ = writeln!(err, "ares: '{clean_q}' matches multiple repositories:");
+                let tail = if args.clear {
+                    " --clear".to_string()
+                } else if let Some(note_text) = &validated_note {
+                    format!(" {}", shell_quote(note_text))
+                } else {
+                    String::new()
+                };
                 for p in paths {
                     let clean_p = crate::redact::clean_terminal(&p.display().to_string(), '?');
+                    let sel = discovery::unique_selector(&p, &found.repos, &env.cwd);
+                    let clean_sel = crate::redact::clean_terminal(&sel, '?');
                     let _ = writeln!(err, "  {clean_p}");
+                    let _ = writeln!(
+                        err,
+                        "    try: ares note --repo {}{tail}",
+                        shell_quote(&clean_sel)
+                    );
                 }
                 return 1;
             }
@@ -259,14 +294,7 @@ pub(super) fn cmd_note(
         };
     }
 
-    if let Some(raw) = &args.text {
-        let note = match sanitize_note_input(raw) {
-            Ok(n) => n,
-            Err(e) => {
-                let _ = writeln!(err, "ares: {e}");
-                return 2;
-            }
-        };
+    if let Some(note) = validated_note {
         if let Err(e) =
             Store::open(&db).and_then(|mut s| s.set_note(&repo_root, &note, env.now_secs))
         {
