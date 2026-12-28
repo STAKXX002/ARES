@@ -29,6 +29,7 @@ pub enum Command {
     Stale(ReposArgs),
     Recent(ReposArgs),
     Ask(AskArgs),
+    Note(NoteArgs),
     Index(ReposArgs),
     FilesSearch(SearchArgs),
     FilesDuplicates(DuplicatesArgs),
@@ -120,6 +121,15 @@ pub struct ReposArgs {
     pub interval: Option<u64>,
 }
 
+/// Arguments of `ares note`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoteArgs {
+    /// Note text to save, replacing any earlier note.
+    pub text: Option<String>,
+    /// Remove the saved note for the current repository.
+    pub clear: bool,
+}
+
 /// Arguments of `ares ask`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AskArgs {
@@ -180,6 +190,7 @@ pub const COMMANDS: &[&str] = &[
     "stale",
     "recent",
     "ask",
+    "note",
     "index",
     "files",
     "service",
@@ -282,6 +293,11 @@ const F_SHOW_REJECTED: FlagSpec = FlagSpec {
     flag: "--show-rejected",
     arg: None,
     description: "Also print statements rejected by fact verification",
+};
+const F_CLEAR: FlagSpec = FlagSpec {
+    flag: "--clear",
+    arg: None,
+    description: "Remove the saved note for the current repository",
 };
 const F_EXT: FlagSpec = FlagSpec {
     flag: "--ext",
@@ -429,6 +445,13 @@ const SPECS: &[CommandSpec] = &[
         synopsis: "[QUESTION] [--model NAME] [--explain] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...",
         summary: "Show the ranked attention list immediately (add --explain for local Ollama wording), or ask Ollama another question using verified measured facts. --dry-run prints the exact model payload and sends nothing",
         flags: &[F_MODEL, F_EXPLAIN, F_DRY_RUN, F_ONLINE_GH, F_ALIAS, F_SHOW_REJECTED, F_ROOT],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "note",
+        synopsis: "[TEXT | --clear]",
+        summary: "Show, save, or clear a next-step note for the repository containing the current directory (stored in ares's database, never in the repo or sent to AI/GitHub)",
+        flags: &[F_CLEAR],
         subcommands: &[],
     },
     CommandSpec {
@@ -588,6 +611,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
                 },
             )?),
             "ask" => Command::Ask(parse_ask(&rest[1..])?),
+            "note" => Command::Note(parse_note(&rest[1..])?),
             "index" => Command::Index(parse_scan_args(&rest[1..], "index", Allowed::NONE)?),
             "files" => parse_files(&rest[1..])?,
             "service" => parse_service(&rest[1..])?,
@@ -618,6 +642,27 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
     };
 
     Ok(Invocation { global, command })
+}
+
+fn parse_note(args: &[String]) -> Result<NoteArgs, CliError> {
+    let mut out = NoteArgs::default();
+    for a in args {
+        if a == "--clear" {
+            out.clear = true;
+        } else if a.starts_with('-') && a.len() > 1 {
+            return Err(cli_err(format!("unknown option '{a}' for 'note'")));
+        } else if out.text.is_some() {
+            return Err(cli_err(
+                "note takes a single text argument; put it in quotes",
+            ));
+        } else {
+            out.text = Some(a.clone());
+        }
+    }
+    if out.clear && out.text.is_some() {
+        return Err(cli_err("--clear cannot be combined with note text"));
+    }
+    Ok(out)
 }
 
 fn parse_ask(args: &[String]) -> Result<AskArgs, CliError> {

@@ -66,6 +66,15 @@ fn is_repo_root(dir: &Path) -> bool {
     }
 }
 
+/// Find the repository root containing `start` by walking upward without
+/// following a symlinked `.git` entry or spawning git.
+pub fn find_repo_root(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .find(|dir| is_repo_root(dir))
+        .map(Path::to_path_buf)
+}
+
 /// Discover repositories under each of `roots`.
 pub fn discover(roots: &[PathBuf], opts: &Options) -> Discovery {
     let mut out = Discovery::default();

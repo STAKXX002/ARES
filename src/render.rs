@@ -17,6 +17,7 @@ use crate::store::{FileSearchHit, ScanRecord};
 use crate::style::{pad_right, wrap_lines, Role, Style, Symbol};
 use crate::timefmt;
 use crate::voice::{seed_from, Summary, Voice};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy)]
@@ -588,15 +589,46 @@ fn repo_word(n: usize) -> &'static str {
     }
 }
 
+fn sanitize_note(raw: &str) -> String {
+    let flat = crate::redact::clean_terminal(raw, ' ');
+    let joined = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    joined.chars().take(crate::store::MAX_NOTE_CHARS).collect()
+}
+
+fn push_note_lines(out: &mut Vec<String>, raw_note: &str, indent_w: usize, style: Style) {
+    let note = sanitize_note(raw_note);
+    if note.is_empty() {
+        return;
+    }
+    let label = "note: ";
+    let indent = " ".repeat(indent_w);
+    let cont_indent = " ".repeat(indent_w + label.len());
+    let wrap_w = TODAY_MAX_COLS
+        .saturating_sub(indent_w + label.len())
+        .max(TODAY_MIN_DETAILS_COL);
+    let wrapped = wrap_lines(&note, wrap_w);
+    out.push(format!(
+        "{indent}{}{}",
+        style.paint(label, Role::Dim),
+        wrapped[0]
+    ));
+    for line in &wrapped[1..] {
+        out.push(format!("{cont_indent}{line}"));
+    }
+}
+
 /// Render the offline no-args `today` view:
 /// 1. "Pick up": the repo with uncommitted, unpushed, or conflicted work and
-///    the newest commit (conflicts listed first).
-/// 2. "Needs you": up to 5 other repos in `attention::build` order.
-/// 3. One summary line counting the remaining repositories.
+///    the newest commit (conflicts listed first), with its note if any.
+/// 2. "Needs you": up to 5 other repos in `attention::build` order, with notes.
+/// 3. "Noted": any other repo with a saved note (including clean/pushed repos
+///    and noted repos ranked below the top 5).
+/// 4. One summary line counting the remaining repositories.
 pub fn today_styled(
     reports: &[RepoReport],
     last_commits: &[Result<Option<u64>, String>],
     attn: &AttentionReport,
+    notes: &HashMap<PathBuf, String>,
     scan_errors: &[(PathBuf, String)],
     now: u64,
     style: Style,
@@ -649,6 +681,9 @@ pub fn today_styled(
                 }
                 out.push(format!("{indent}{line}"));
             }
+        }
+        if let Some(note) = notes.get(&r.path) {
+            push_note_lines(&mut out, note, 4, style);
         }
     } else if has_problems {
         out.push("Pick up: none among readable repositories.".to_string());
@@ -723,13 +758,74 @@ pub fn today_styled(
             for line in &wrapped[1..] {
                 out.push(format!("{cont_indent}{line}"));
             }
+            if let Some(note) = notes.get(&item.path) {
+                push_note_lines(&mut out, note, 2 + num_w + 2, style);
+            }
         }
     }
 
-    let shown = usize::from(pick.is_some()) + needs_you.len();
+    let needs_paths: HashSet<&std::path::Path> =
+        needs_you.iter().map(|i| i.path.as_path()).collect();
+    let attn_by_path: HashMap<&std::path::Path, &crate::attention::AttentionItem> =
+        attn.items.iter().map(|i| (i.path.as_path(), i)).collect();
+    let noted: Vec<(&RepoReport, &str)> = reports
+        .iter()
+        .filter_map(|r| {
+            let p = r.path.as_path();
+            if pick_path == Some(p) || needs_paths.contains(p) {
+                return None;
+            }
+            notes.get(&r.path).map(|n| (r, n.as_str()))
+        })
+        .collect();
+    let noted_paths: HashSet<&std::path::Path> =
+        noted.iter().map(|(r, _)| r.path.as_path()).collect();
+
+    if !noted.is_empty() {
+        out.push(String::new());
+        out.push("Noted".to_string());
+        let name_w = noted
+            .iter()
+            .map(|(r, _)| clean(&r.name).chars().count())
+            .max()
+            .unwrap_or(0)
+            .clamp(4, TODAY_MAX_REPO_COL);
+        for (r, note) in &noted {
+            let safe_name = attention::truncate_plain(&clean(&r.name), name_w, style.unicode);
+            let name_cell = pad_right(&safe_name, name_w);
+            let status_part = match &r.state {
+                Err(_) => style.badge(Symbol::Error, "unreadable"),
+                Ok(s) => {
+                    let branch = attention::truncate_plain(
+                        &clean(&s.branch_label()),
+                        TODAY_MAX_BRANCH_COL,
+                        style.unicode,
+                    );
+                    let tag = match attn_by_path.get(r.path.as_path()) {
+                        Some(item) => {
+                            style.badge(item.priority.symbol(), item.priority.short_label())
+                        }
+                        None => style.paint("(clean)", Role::Dim),
+                    };
+                    format!("{branch}  {tag}")
+                }
+            };
+            out.push(format!("  {name_cell}  {status_part}"));
+            push_note_lines(&mut out, note, 4, style);
+        }
+    }
+
+    let shown = usize::from(pick.is_some()) + needs_you.len() + noted.len();
     let remaining = reports.len().saturating_sub(shown);
-    let more_attn = others.len().saturating_sub(needs_you.len());
-    let unreadable = attn.unreadable.len();
+    let more_attn = others
+        .iter()
+        .skip(needs_you.len())
+        .filter(|i| !noted_paths.contains(i.path.as_path()))
+        .count();
+    let unreadable = reports
+        .iter()
+        .filter(|r| r.is_error() && !noted_paths.contains(r.path.as_path()))
+        .count();
     let clean_other = remaining.saturating_sub(more_attn + unreadable);
 
     out.push(String::new());

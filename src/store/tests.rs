@@ -37,7 +37,7 @@ fn broken(name: &str) -> RepoReport {
 fn fresh_database_is_at_the_current_schema_version() {
     let s = Store::open_in_memory().unwrap();
     assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 2);
+    assert_eq!(SCHEMA_VERSION, 3);
 }
 
 #[test]
@@ -431,7 +431,7 @@ fn v1_database_upgrades_to_v2_preserving_existing_scans() {
     }
 
     let s = Store::open(&db).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 2);
+    assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
     assert_eq!(s.latest_scan().unwrap().unwrap().started_at, 77);
     assert_eq!(s.scan_reports(1).unwrap().len(), 1);
 }

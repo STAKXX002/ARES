@@ -104,7 +104,27 @@ const MIGRATIONS: &[&str] = &[
         INSERT INTO file_excerpts_fts(rowid, content) VALUES (new.file_id, new.content);
     END;
     ",
+    // Version 3: standalone per-repository next-step notes (never pruned with scans).
+    "
+    CREATE TABLE repo_notes (
+        path       TEXT    PRIMARY KEY,
+        note       TEXT    NOT NULL,
+        updated_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    ",
 ];
+
+/// Maximum number of characters allowed in a repository next-step note.
+pub const MAX_NOTE_CHARS: usize = 200;
+
+/// Canonical string key for matching notes to repositories across symlinks.
+/// Falls back to `path` if canonicalization fails (for example, a removed directory).
+pub fn canonical_repo_key(path: &Path) -> String {
+    fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
 
 /// Newest schema version this build understands.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -255,10 +275,7 @@ impl Store {
         Store::init(conn)
     }
 
-    /// Open the database only if it already exists. Used by read-only
-    /// commands so that merely looking never creates files or modifies
-    /// permissions/bytes when the schema is already current.
-    pub fn open_existing(path: &Path) -> Result<Option<Store>, StoreError> {
+    fn open_existing_conn(path: &Path) -> Result<Option<(Connection, i64)>, StoreError> {
         if let Some(dir) = path.parent() {
             if !dir.as_os_str().is_empty() {
                 match fs::symlink_metadata(dir) {
@@ -316,6 +333,22 @@ impl Store {
                 supported: SCHEMA_VERSION,
             });
         }
+        Ok(Some((conn, current)))
+    }
+
+    /// Open an existing database strictly read-only, without ever creating,
+    /// chmodding, or migrating it. Returns `(store, schema_version)`.
+    pub fn open_read_only(path: &Path) -> Result<Option<(Store, i64)>, StoreError> {
+        Ok(Store::open_existing_conn(path)?.map(|(conn, ver)| (Store { conn }, ver)))
+    }
+
+    /// Open the database only if it already exists. Used by read-only
+    /// commands so that merely looking never creates files or modifies
+    /// permissions/bytes when the schema is already current.
+    pub fn open_existing(path: &Path) -> Result<Option<Store>, StoreError> {
+        let Some((conn, current)) = Store::open_existing_conn(path)? else {
+            return Ok(None);
+        };
         if current == SCHEMA_VERSION {
             return Ok(Some(Store { conn }));
         }
@@ -338,6 +371,53 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         Store::init(conn).map(Some)
+    }
+
+    /// Return the saved note for `path` (matched by canonical path), if any.
+    pub fn get_note(&self, path: &Path) -> Result<Option<String>, StoreError> {
+        let key = canonical_repo_key(path);
+        match self.conn.query_row(
+            "SELECT note FROM repo_notes WHERE path = ?1",
+            params![key],
+            |r| r.get(0),
+        ) {
+            Ok(note) => Ok(Some(note)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(StoreError::Sqlite(e)),
+        }
+    }
+
+    /// Load all saved notes keyed by canonical repository path.
+    pub fn load_notes(&self) -> Result<HashMap<String, String>, StoreError> {
+        let mut stmt = self.conn.prepare("SELECT path, note FROM repo_notes")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (raw_path, note) = row?;
+            out.insert(canonical_repo_key(Path::new(&raw_path)), note);
+        }
+        Ok(out)
+    }
+
+    /// Save or replace the note for `path` (keyed by canonical path).
+    pub fn set_note(&mut self, path: &Path, note: &str, at: u64) -> Result<(), StoreError> {
+        let key = canonical_repo_key(path);
+        self.conn.execute(
+            "INSERT INTO repo_notes (path, note, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(path) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at",
+            params![key, note, at as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Delete the note for `path` (keyed by canonical path). Returns true if a note existed.
+    pub fn clear_note(&mut self, path: &Path) -> Result<bool, StoreError> {
+        let key = canonical_repo_key(path);
+        let changed = self
+            .conn
+            .execute("DELETE FROM repo_notes WHERE path = ?1", params![key])?;
+        Ok(changed > 0)
     }
 
     #[cfg(test)]
