@@ -105,3 +105,11 @@ repository's commit history (`0.0.1`).
   conflicts first, `Needs you` reusing the attention ranking capped at 5 other
   repositories, one-line remaining count, and a setup hint when no scan roots
   are configured), keeping `ares help` and `--help` unchanged.
+- Fixed a deadlock when `StderrProgress` wrote to a TTY while `main()` held
+  `stderr.lock()`.
+- Added per-repository next-step notes (`ares note [TEXT | --clear]`, schema
+  v3 standalone `repo_notes` table, 200-char limit, canonical path matching,
+  never pruned with scans, never sent to AI/GitHub, warning when outside scan
+  roots or skipped by discovery). Bare `ares` and `ares note` (show) open the
+  database strictly read-only without creating or migrating older schemas;
+  clean/pushed and overflow noted repos appear in a dedicated `Noted` section.

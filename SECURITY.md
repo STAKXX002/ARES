@@ -7,15 +7,17 @@ or is still only a design target.
 ## Guarantees
 
 1. **Read-only by default.** Inspection never writes to user files.
-   *Enforced today.* `ares` (no arguments), `repos`, `status`, `changes`, `history`, `recent`,
-   `files search`, `files duplicates`, and `config` write nothing to user
-   files. (If an older ARES database needs a schema upgrade, opening it applies
-   that to ARES's own database only.) `scan`, `watch`, and `index` write only
-   to ARES's own database (see below). Tests confirm that full runs of `repos`,
-   `scan`, `watch`, and `index` leave user files and repositories
-   byte-for-byte unchanged, including the Git index, and that `ares` (no arguments), `repos`,
-   `status`, `changes`, `history`, `files search`, and `files duplicates` never
-   create a database and leave an existing database byte-for-byte unchanged. `service
+   *Enforced today.* `ares` (no arguments), `ares note` (show), `repos`, `status`,
+   `changes`, `history`, `recent`, `files search`, `files duplicates`, and `config`
+   write nothing to user files. (If an older ARES database needs a schema upgrade,
+   opening it through `open_existing` applies that to ARES's own database only;
+   bare `ares` and `ares note` show use a strictly read-only handle that never
+   creates or migrates even an older schema.) `scan`, `watch`, `index`, and
+   `note` (save / `--clear`) write only to ARES's own database (see below).
+   Tests confirm that full runs of `repos`, `scan`, `watch`, `index`, and
+   `note` leave user files and repositories byte-for-byte unchanged, including
+   the Git index, and that `ares` (no arguments) and `ares note` (show) leave
+   even an older v2 database byte-for-byte unchanged. `service
    install` and `service uninstall` write or remove only
    `~/.config/systemd/user/ares.service` (never enabling or starting units)
    and refuse unless `--yes` is explicitly passed.
@@ -52,16 +54,16 @@ or is still only a design target.
    The only model backend is Ollama, and its client refuses any address that
    is not loopback before it connects. When a cloud backend is added it must
    be off by default, opt-in per run, with aliasing and an inspectable payload.
-7. **Untrusted text is data.** Directory names, indexed file names,
+7. **Untrusted text is data.** Directory names, repository notes, indexed file names,
    documentation excerpts, commit subjects, notification titles, and Git error
    text can be attacker-controlled. Control characters in them are replaced or
    stripped before printing — and always *before* any ANSI color codes are
-   wrapped around them (`Style::paint_untrusted`) — so a crafted name, commit,
+   wrapped around them (`Style::paint_untrusted`) — so a crafted name, note, commit,
    notification, branch, workflow, or file cannot inject terminal escape
-   sequences. Commit subjects, branch names, workflow names, and notification
-   titles are never passed into AI facts or model payloads. *Enforced today
-   and tested.* Text a model returns gets the same treatment. See the AI
-   layer below for prompt injection.
+   sequences. Repository notes, commit subjects, branch names, workflow names,
+   and notification titles are never passed into AI facts or model payloads.
+   *Enforced today and tested.* Text a model returns gets the same treatment.
+   See the AI layer below for prompt injection.
 
 ## GitHub access
 
@@ -169,9 +171,13 @@ the key read from the environment and never logged.
 
 ## The database
 
-`ares scan`, `ares watch`, and `ares index` store data in `$XDG_DATA_HOME/ares/ares.db`
+`ares scan`, `ares watch`, `ares index`, and `ares note` store data in `$XDG_DATA_HOME/ares/ares.db`
 (or `~/.local/share/ares/ares.db`). For repositories, it holds paths, Git
-state (branch, upstream, change counts), and any Git error text. For file
+state (branch, upstream, change counts), and any Git error text. For repository
+notes (`repo_notes`, schema v3), it holds the canonical repository path, a
+single-line note capped at 200 characters (sanitized on save and again on
+display, never sent to AI or GitHub, and never deleted by scan history pruning),
+and an update timestamp. For file
 indexing, it holds file metadata (`root`, relative path, size, mtime,
 extension, optional 64-bit FNV-1a hash, and `sensitive` flag) and up to
 64 KiB of text excerpt for allowlisted documentation only (`README*`,

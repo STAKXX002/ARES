@@ -68,7 +68,8 @@ ares man | man -l -
 
 | Command | What it does |
 | --- | --- |
-| `ares` | Offline "today" view: shows "Pick up" (the repository with conflicted, uncommitted, or unpushed work that has the newest commit, with conflicts listed first), "Needs you" (up to 5 other repositories ranked by the attention logic, or a note when none else need attention / when unreadable repos or scan errors exist), and one line counting the remaining repositories. Prints a setup hint and exits `0` when no scan roots are configured. Never uses AI, network, or the database. |
+| `ares` | Offline "today" view: shows "Pick up" (the repository with conflicted, uncommitted, or unpushed work that has the newest commit, with conflicts listed first), "Needs you" (up to 5 other repositories ranked by the attention logic, or a note when none else need attention / when unreadable repos or scan errors exist), "Noted" (any other repository with a saved note, including clean/pushed repos), and one line counting the remaining repositories. Prints a setup hint and exits `0` when no scan roots are configured. Opens ARES's database strictly read-only if present (never creates or migrates it). Never uses AI or network. |
+| `ares note [TEXT \| --clear]` | Show, save/replace, or clear a next-step note (up to 200 characters) for the repository containing the current directory, matched by canonical path. Stored only in ARES's database (`repo_notes`, never pruned with scans), never inside the repository, and never sent to AI or GitHub. Warns if the repository is outside configured scan roots or skipped by discovery. |
 | `ares repos [--dirty] [--root PATH]... [PATH]...` | List repositories and their state. `--dirty` shows only those with uncommitted changes (plus any that could not be read). |
 | `ares status [--root PATH]... [PATH]...` | Overview of which repositories need attention, grouped by reason: conflicted, uncommitted, unpushed, behind, unreadable. |
 | `ares scan [--root PATH]... [PATH]...` | Same report as `status`, and also records a snapshot in ARES's database. Reports how the previous recorded scan compares in size and age. |
@@ -358,8 +359,11 @@ change counts shown by `repos`. It stores no file contents. The directory
 is created with mode 0700 and the file with 0600, and the newest 1000 scans
 are kept. To remove all history, delete the file.
 
-`ares` (no arguments), `repos`, and `status` never create or touch the database. `changes`,
-`files search`, and `files duplicates` only read it, and never create it.
+`repos` and `status` never create or touch the database. `ares` (no arguments)
+and `ares note` (show) open an existing database strictly read-only without
+creating or migrating it. `changes`, `files search`, and `files duplicates`
+only read it, and never create it. `ares note "text"` writes notes to the
+standalone `repo_notes` table (never pruned with scans).
 
 ## File indexing
 
