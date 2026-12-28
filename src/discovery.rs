@@ -145,11 +145,19 @@ pub fn resolve_repo_by_name(query: &str, repos: &[PathBuf]) -> Result<PathBuf, R
     }
 
     let max_dist = (q.chars().count() / 3).max(2);
+    let q_len = q.chars().count();
     let mut candidates: Vec<(usize, String)> = Vec::new();
     for path in repos {
         let display = repo_display_name(path);
         let lower = display.to_lowercase();
-        let dist = edit_distance(&q, &lower);
+        let full_dist = edit_distance(&q, &lower);
+        let prefix_dist = if q_len >= 3 {
+            let prefix: String = lower.chars().take(q_len + 1).collect();
+            edit_distance(&q, &prefix)
+        } else {
+            full_dist
+        };
+        let dist = full_dist.min(prefix_dist);
         let contains = !q.is_empty() && (lower.contains(&q) || q.contains(&lower));
         if dist <= max_dist || contains {
             candidates.push((dist, display));

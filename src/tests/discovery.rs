@@ -1,4 +1,4 @@
-use crate::discovery::{discover, Options};
+use crate::discovery::{discover, resolve_repo_by_name, Options, RepoMatchError};
 use crate::tests::util::TempDir;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -156,4 +156,83 @@ fn symlink_root_is_not_followed() {
     );
     assert_eq!(d.errors.len(), 1);
     assert_eq!(d.errors[0].0, link);
+}
+
+#[test]
+fn resolve_repo_matches_exact_case_insensitive_and_unique_prefix() {
+    let repos = vec![
+        PathBuf::from("/code/webshop"),
+        PathBuf::from("/code/webshop-admin"),
+        PathBuf::from("/code/chess-bot"),
+        PathBuf::from("/code/Weather-CLI"),
+    ];
+    // Exact match beats longer prefix.
+    assert_eq!(
+        resolve_repo_by_name("WEBSHOP", &repos),
+        Ok(PathBuf::from("/code/webshop"))
+    );
+    // Unique prefix matches ignoring case.
+    assert_eq!(
+        resolve_repo_by_name("chess", &repos),
+        Ok(PathBuf::from("/code/chess-bot"))
+    );
+    assert_eq!(
+        resolve_repo_by_name("weather", &repos),
+        Ok(PathBuf::from("/code/Weather-CLI"))
+    );
+}
+
+#[test]
+fn resolve_repo_reports_ambiguous_prefix_and_duplicate_exact_names() {
+    let repos = vec![
+        PathBuf::from("/a/webshop"),
+        PathBuf::from("/b/webshop"),
+        PathBuf::from("/code/blog-api"),
+        PathBuf::from("/code/blog-engine"),
+    ];
+    assert_eq!(
+        resolve_repo_by_name("webshop", &repos),
+        Err(RepoMatchError::Ambiguous(vec![
+            PathBuf::from("/a/webshop"),
+            PathBuf::from("/b/webshop"),
+        ]))
+    );
+    assert_eq!(
+        resolve_repo_by_name("blog", &repos),
+        Err(RepoMatchError::Ambiguous(vec![
+            PathBuf::from("/code/blog-api"),
+            PathBuf::from("/code/blog-engine"),
+        ]))
+    );
+}
+
+#[test]
+fn resolve_repo_suggests_close_names_on_no_match() {
+    let repos = vec![
+        PathBuf::from("/code/webshop"),
+        PathBuf::from("/code/blog-engine"),
+        PathBuf::from("/code/chess-bot"),
+        PathBuf::from("/code/weather-cli"),
+    ];
+    match resolve_repo_by_name("webshpo", &repos) {
+        Err(RepoMatchError::NotFound { suggestions }) => {
+            assert_eq!(suggestions.first().map(String::as_str), Some("webshop"));
+        }
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+    match resolve_repo_by_name("engine", &repos) {
+        Err(RepoMatchError::NotFound { suggestions }) => {
+            assert!(
+                suggestions.contains(&"blog-engine".to_string()),
+                "{suggestions:?}"
+            );
+        }
+        other => panic!("expected NotFound, got {other:?}"),
+    }
+    match resolve_repo_by_name("zzzzzzzz", &repos) {
+        Err(RepoMatchError::NotFound { suggestions }) => {
+            assert!(suggestions.is_empty(), "{suggestions:?}");
+        }
+        other => panic!("expected NotFound, got {other:?}"),
+    }
 }

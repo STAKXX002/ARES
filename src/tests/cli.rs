@@ -642,3 +642,62 @@ fn note_parses_show_save_clear_and_rejects_conflicts() {
     assert!(err("note one two").contains("single text argument"));
     assert!(err("note --bogus").contains("unknown option"));
 }
+
+#[test]
+fn note_parses_repo_flag_long_short_and_rejects_invalid() {
+    assert_eq!(
+        parse(&[
+            "note".into(),
+            "--repo".into(),
+            "webshop".into(),
+            "ship it".into()
+        ])
+        .unwrap()
+        .command,
+        Command::Note(NoteArgs {
+            repo: Some("webshop".into()),
+            text: Some("ship it".into()),
+            clear: false,
+        })
+    );
+    assert_eq!(
+        cmd("note --repo=blog-engine --clear"),
+        Command::Note(NoteArgs {
+            repo: Some("blog-engine".into()),
+            text: None,
+            clear: true,
+        })
+    );
+    assert_eq!(
+        cmd("note -r chess"),
+        Command::Note(NoteArgs {
+            repo: Some("chess".into()),
+            text: None,
+            clear: false,
+        })
+    );
+    assert_eq!(
+        cmd("note -r=weather"),
+        Command::Note(NoteArgs {
+            repo: Some("weather".into()),
+            text: None,
+            clear: false,
+        })
+    );
+    assert!(err("note --repo").contains("needs a value"));
+    assert!(err("note -r").contains("needs a value"));
+    assert!(err("note --repo=").contains("non-empty"));
+    assert!(err("note -r a --repo b").contains("only be given once"));
+
+    let help = help_text();
+    assert!(help.contains("[-r|--repo NAME]"), "{help}");
+    let man = man_page();
+    assert!(man.contains("\\-r, \\-\\-repo NAME"), "{man}");
+    let bash = completions(Shell::Bash);
+    assert!(bash.contains("-r --repo --clear"), "{bash}");
+    let zsh = completions(Shell::Zsh);
+    assert!(zsh.contains("'(-r --repo)'{-r,--repo}"), "{zsh}");
+    assert!(zsh.contains(":repo: "), "{zsh}");
+    let fish = completions(Shell::Fish);
+    assert!(fish.contains("-s r -l repo -r"), "{fish}");
+}

@@ -2975,3 +2975,112 @@ fn upgraded_v2_database_supports_scan_watch_changes_history_and_files_search() {
     assert_eq!(c, 0);
     assert_eq!(out.trim(), "after upgrade");
 }
+
+#[test]
+fn note_repo_flag_manages_notes_from_outside_any_repo() {
+    let s = Sandbox::new();
+    let _shop = s.repo("webshop");
+    let _bot = s.repo("chess-bot");
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+
+    let mut env = s.env();
+    env.cwd = s.root.path().to_path_buf();
+
+    // Missing DB: show and --clear succeed read-only without creating ares.db.
+    let (c, out, err) = go(&["note", "--repo", "webshop"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("No note saved for webshop."), "{out}");
+    assert!(!s.db().exists());
+
+    let (c, out, err) = go(&["note", "-r", "webshop", "--clear"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("No note saved for webshop."), "{out}");
+    assert!(!s.db().exists());
+
+    // Save with unique case-insensitive prefix from outside any repo.
+    let (c, out, err) = go(&["note", "-r", "CHESS", "tune endgame"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Saved note for chess-bot."), "{out}");
+    assert!(err.is_empty(), "should not warn for discovered repo: {err}");
+
+    let (c, out, _) = go(&["note", "--repo", "chess-bot"], &env);
+    assert_eq!(c, 0);
+    assert_eq!(out.trim(), "tune endgame");
+
+    // Visible in bare `ares`.
+    let (c, today, err) = go(&[], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(today.contains("chess-bot"), "{today}");
+    assert!(today.contains("note: tune endgame"), "{today}");
+
+    // Clear with --repo.
+    let (c, out, err) = go(&["note", "--repo=chess", "--clear"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Cleared note for chess-bot."), "{out}");
+    let (c, out, _) = go(&["note", "-r", "chess-bot"], &env);
+    assert_eq!(c, 0);
+    assert!(out.contains("No note saved for chess-bot."), "{out}");
+}
+
+#[test]
+fn note_repo_flag_handles_ambiguous_missing_and_no_roots_without_changes() {
+    let s = Sandbox::new();
+    let _api = s.repo("blog-api");
+    let _eng = s.repo("blog-engine");
+    let _weather = s.repo("weather-cli");
+
+    let mut env = s.env();
+    env.cwd = s.root.path().to_path_buf();
+
+    // No scan roots configured.
+    let (c, _, err) = go(&["note", "--repo", "weather", "hello"], &env);
+    assert_eq!(c, 1);
+    assert!(err.contains("no scan roots configured"), "{err}");
+    assert!(!s.db().exists());
+
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+
+    // Ambiguous prefix lists matching paths and changes nothing.
+    let (c, _, err) = go(&["note", "-r", "blog", "nope"], &env);
+    assert_eq!(c, 1);
+    assert!(err.contains("matches multiple repositories"), "{err}");
+    assert!(err.contains("blog-api"), "{err}");
+    assert!(err.contains("blog-engine"), "{err}");
+    assert!(!s.db().exists());
+
+    // No match suggests close names and changes nothing.
+    let (c, _, err) = go(&["note", "--repo", "weathr", "nope"], &env);
+    assert_eq!(c, 1);
+    assert!(err.contains("no repository matching 'weathr'"), "{err}");
+    assert!(err.contains("Did you mean: weather-cli?"), "{err}");
+    assert!(!s.db().exists());
+}
+
+#[test]
+fn note_repo_flag_leaves_v2_database_unchanged_on_show_and_clear() {
+    let s = Sandbox::new();
+    let _shop = s.repo("webshop");
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    fs::create_dir_all(s.db().parent().unwrap()).unwrap();
+    {
+        let c = rusqlite::Connection::open(s.db()).unwrap();
+        c.execute_batch(
+            "CREATE TABLE scans (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, repo_count INTEGER NOT NULL);
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+    }
+    let before = fs::read(s.db()).unwrap();
+    let mut env = s.env();
+    env.cwd = s.root.path().to_path_buf();
+
+    let (c, out, err) = go(&["note", "--repo", "webshop"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("No note saved for webshop."), "{out}");
+    assert_eq!(fs::read(s.db()).unwrap(), before);
+
+    let (c, out, err) = go(&["note", "-r", "webshop", "--clear"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("No note saved for webshop."), "{out}");
+    assert_eq!(fs::read(s.db()).unwrap(), before);
+}
