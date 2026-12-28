@@ -2618,3 +2618,360 @@ fn today_respects_github_accounts_for_behind_only_clones() {
     assert!(out.contains("Needs you: nothing else."), "{out}");
     assert!(!out.contains("behind"), "{out}");
 }
+
+#[test]
+fn note_save_show_replace_clear_and_never_touches_repo() {
+    let s = Sandbox::new();
+    let r = s.repo("proj");
+    let sub = r.join("src/nested");
+    fs::create_dir_all(&sub).unwrap();
+    let idx_before = fs::read(r.join(".git/index")).unwrap();
+    let entries_before: Vec<_> = {
+        let mut v: Vec<_> = fs::read_dir(&r)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        v.sort();
+        v
+    };
+
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    let mut env = s.env();
+    env.cwd = sub.clone();
+
+    // Missing DB: show and --clear succeed read-only without creating ares.db.
+    let (c, out, err) = go(&["note"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("No note saved for proj."), "{out}");
+    assert!(!s.db().exists());
+
+    let (c, out, err) = go(&["note", "--clear"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("No note saved for proj."), "{out}");
+    assert!(!s.db().exists());
+
+    // Save from subdirectory.
+    let (c, out, err) = go(&["note", "first\nstep"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Saved note for proj."), "{out}");
+    assert!(err.is_empty(), "{err}");
+
+    let (c, out, _) = go(&["note"], &env);
+    assert_eq!(c, 0);
+    assert_eq!(out.trim(), "first step");
+
+    // Replace.
+    let (c, _, err) = go(&["note", "second step"], &env);
+    assert_eq!(c, 0, "{err}");
+    let (c, out, _) = go(&["note"], &env);
+    assert_eq!(c, 0);
+    assert_eq!(out.trim(), "second step");
+
+    // Clean repo still appears in bare `ares` under Noted.
+    let (c, today, err) = go(&[], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(today.contains("\nNoted\n"), "{today}");
+    assert!(today.contains("note: second step"), "{today}");
+
+    // Clear.
+    let (c, out, err) = go(&["note", "--clear"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Cleared note for proj."), "{out}");
+    let (c, out, _) = go(&["note"], &env);
+    assert_eq!(c, 0);
+    assert!(out.contains("No note saved for proj."), "{out}");
+
+    // Repository untouched.
+    assert_eq!(fs::read(r.join(".git/index")).unwrap(), idx_before);
+    let entries_after: Vec<_> = {
+        let mut v: Vec<_> = fs::read_dir(&r)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(entries_after, entries_before);
+}
+
+#[test]
+fn note_matches_repo_through_symlinked_parent_dir() {
+    let s = Sandbox::new();
+    let repo = s.repo("linked-proj");
+    let link_parent = s.root.path().join("code-link");
+    std::os::unix::fs::symlink(s.code(), &link_parent).unwrap();
+    let via_link = link_parent.join("linked-proj");
+
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    let mut env_link = s.env();
+    env_link.cwd = via_link;
+
+    let (c, _, err) = go(&["note", "via symlink parent"], &env_link);
+    assert_eq!(c, 0, "{err}");
+    assert!(err.is_empty(), "should match canonical root: {err}");
+
+    let (c, today, err) = go(&[], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(today.contains("linked-proj"), "{today}");
+    assert!(today.contains("note: via symlink parent"), "{today}");
+
+    // Reading via real path returns the same note.
+    let mut env_real = s.env();
+    env_real.cwd = repo;
+    let (c, out, _) = go(&["note"], &env_real);
+    assert_eq!(c, 0);
+    assert_eq!(out.trim(), "via symlink parent");
+}
+
+#[test]
+fn note_warns_when_outside_scan_roots_or_skipped_by_discovery() {
+    let s = Sandbox::new();
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\nmax_depth = 2\nexclude_dirs = [\"node_modules\"]\n",
+        s.code().display()
+    ));
+
+    // Outside configured root.
+    let outside = s.root.path().join("outside-repo");
+    fs::create_dir_all(&outside).unwrap();
+    git(&outside, &["init", "-q", "-b", "main"]);
+    let mut env = s.env();
+    env.cwd = outside;
+    let (c, out, err) = go(&["note", "outside"], &env);
+    assert_eq!(c, 0);
+    assert!(out.contains("Saved note"), "{out}");
+    assert!(err.contains("bare `ares` won't show it"), "{err}");
+
+    // Excluded directory.
+    let excluded = s.code().join("node_modules/pkg");
+    fs::create_dir_all(&excluded).unwrap();
+    git(&excluded, &["init", "-q", "-b", "main"]);
+    env.cwd = excluded;
+    let (c, _, err) = go(&["note", "excluded"], &env);
+    assert_eq!(c, 0);
+    assert!(err.contains("bare `ares` won't show it"), "{err}");
+
+    // Deeper than max_depth = 2.
+    let deep = s.code().join("a/b/c/deep");
+    fs::create_dir_all(&deep).unwrap();
+    git(&deep, &["init", "-q", "-b", "main"]);
+    env.cwd = deep;
+    let (c, _, err) = go(&["note", "too deep"], &env);
+    assert_eq!(c, 0);
+    assert!(err.contains("bare `ares` won't show it"), "{err}");
+}
+
+#[test]
+fn note_rejects_empty_and_overlong_and_outside_repo() {
+    let s = Sandbox::new();
+    let r = s.repo("proj");
+    let mut env = s.env();
+    env.cwd = r;
+
+    let (c, _, err) = go(&["note", "   \n\t  "], &env);
+    assert_eq!(c, 2);
+    assert!(err.contains("cannot be empty"), "{err}");
+
+    let too_long = "a".repeat(crate::store::MAX_NOTE_CHARS + 1);
+    let (c, _, err) = go(&["note", &too_long], &env);
+    assert_eq!(c, 2);
+    assert!(err.contains("too long"), "{err}");
+
+    let mut outside = s.env();
+    outside.cwd = s.root.path().to_path_buf();
+    let (c, _, err) = go(&["note", "hello"], &outside);
+    assert_eq!(c, 1);
+    assert!(err.contains("not inside a git repository"), "{err}");
+    assert!(!s.db().exists());
+}
+
+#[test]
+fn note_is_never_sent_to_ai_payload() {
+    let s = Sandbox::new();
+    let r = s.repo("proj");
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    let mut env = s.env();
+    env.cwd = r;
+    let (c, _, err) = go(&["note", "SUPER_SECRET_NOTE_TEXT"], &env);
+    assert_eq!(c, 0, "{err}");
+
+    let (c, out, err) = go(&["ask", "what is neglected?", "--dry-run"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(!out.contains("SUPER_SECRET_NOTE_TEXT"), "{out}");
+}
+
+#[test]
+fn today_with_v2_database_does_not_migrate_and_leaves_bytes_unchanged() {
+    let s = Sandbox::new();
+    let r = s.repo("proj");
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    fs::create_dir_all(s.db().parent().unwrap()).unwrap();
+    {
+        let c = rusqlite::Connection::open(s.db()).unwrap();
+        c.execute_batch(
+            "CREATE TABLE scans (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, repo_count INTEGER NOT NULL);
+             CREATE TABLE repo_snapshots (
+                scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+                path TEXT NOT NULL, name TEXT NOT NULL, error TEXT, branch TEXT,
+                detached INTEGER, unborn INTEGER, upstream TEXT, ahead INTEGER,
+                behind INTEGER, staged INTEGER, unstaged INTEGER, untracked INTEGER,
+                conflicted INTEGER, changed_files INTEGER,
+                PRIMARY KEY (scan_id, path)
+             ) WITHOUT ROWID;
+             CREATE TABLE file_scans (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, finished_at INTEGER, root_count INTEGER NOT NULL, file_count INTEGER NOT NULL);
+             CREATE TABLE indexed_files (id INTEGER PRIMARY KEY, root TEXT NOT NULL, rel_path TEXT NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ext TEXT NOT NULL, hash INTEGER, sensitive INTEGER NOT NULL, last_scan INTEGER NOT NULL REFERENCES file_scans(id), UNIQUE (root, rel_path));
+             CREATE TABLE file_excerpts (file_id INTEGER PRIMARY KEY REFERENCES indexed_files(id) ON DELETE CASCADE, content TEXT NOT NULL);
+             CREATE VIRTUAL TABLE file_excerpts_fts USING fts5(content, content='file_excerpts', content_rowid='file_id', tokenize='unicode61');
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+    }
+    let before = fs::read(s.db()).unwrap();
+
+    let (c, out, err) = go(&[], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Needs you: nothing else."), "{out}");
+    assert_eq!(
+        fs::read(s.db()).unwrap(),
+        before,
+        "bare ares must never migrate a v2 DB"
+    );
+
+    let mut env = s.env();
+    env.cwd = r;
+    let (c, out, err) = go(&["note"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("No note saved for proj."), "{out}");
+    assert_eq!(
+        fs::read(s.db()).unwrap(),
+        before,
+        "ares note show must never migrate a v2 DB"
+    );
+}
+
+#[test]
+fn upgraded_v2_database_supports_scan_watch_changes_history_and_files_search() {
+    struct OneShotClock(u64);
+    impl crate::watch::Clock for OneShotClock {
+        fn now_secs(&self) -> u64 {
+            self.0
+        }
+        fn sleep(&mut self, _: std::time::Duration) -> std::ops::ControlFlow<()> {
+            std::ops::ControlFlow::Break(())
+        }
+    }
+
+    let s = Sandbox::new();
+    let r = s.repo("proj");
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    fs::create_dir_all(s.db().parent().unwrap()).unwrap();
+    let now = s.env().now_secs;
+    let rp = r.to_string_lossy().into_owned();
+    let root_str = s.code().to_string_lossy().into_owned();
+    {
+        let c = rusqlite::Connection::open(s.db()).unwrap();
+        c.execute_batch(
+            "CREATE TABLE scans (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, repo_count INTEGER NOT NULL);
+             CREATE TABLE repo_snapshots (
+                scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+                path TEXT NOT NULL, name TEXT NOT NULL, error TEXT, branch TEXT,
+                detached INTEGER, unborn INTEGER, upstream TEXT, ahead INTEGER,
+                behind INTEGER, staged INTEGER, unstaged INTEGER, untracked INTEGER,
+                conflicted INTEGER, changed_files INTEGER,
+                PRIMARY KEY (scan_id, path)
+             ) WITHOUT ROWID;
+             CREATE INDEX idx_snapshots_path ON repo_snapshots(path, scan_id);
+             CREATE TABLE file_scans (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, finished_at INTEGER, root_count INTEGER NOT NULL, file_count INTEGER NOT NULL);
+             CREATE TABLE indexed_files (id INTEGER PRIMARY KEY, root TEXT NOT NULL, rel_path TEXT NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, ext TEXT NOT NULL, hash INTEGER, sensitive INTEGER NOT NULL, last_scan INTEGER NOT NULL REFERENCES file_scans(id), UNIQUE (root, rel_path));
+             CREATE INDEX idx_files_size ON indexed_files(size) WHERE sensitive = 0;
+             CREATE INDEX idx_files_root_scan ON indexed_files(root, last_scan);
+             CREATE TABLE file_excerpts (file_id INTEGER PRIMARY KEY REFERENCES indexed_files(id) ON DELETE CASCADE, content TEXT NOT NULL);
+             CREATE VIRTUAL TABLE file_excerpts_fts USING fts5(content, content='file_excerpts', content_rowid='file_id', tokenize='unicode61');
+             CREATE TRIGGER file_excerpts_ai AFTER INSERT ON file_excerpts BEGIN
+                INSERT INTO file_excerpts_fts(rowid, content) VALUES (new.file_id, new.content);
+             END;
+             CREATE TRIGGER file_excerpts_ad AFTER DELETE ON file_excerpts BEGIN
+                INSERT INTO file_excerpts_fts(file_excerpts_fts, rowid, content) VALUES ('delete', old.file_id, old.content);
+             END;
+             CREATE TRIGGER file_excerpts_au AFTER UPDATE ON file_excerpts BEGIN
+                INSERT INTO file_excerpts_fts(file_excerpts_fts, rowid, content) VALUES ('delete', old.file_id, old.content);
+                INSERT INTO file_excerpts_fts(rowid, content) VALUES (new.file_id, new.content);
+             END;
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO scans (started_at, repo_count) VALUES (?1, 1)",
+            rusqlite::params![(now - 86_400) as i64],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO repo_snapshots (scan_id, path, name, branch, detached, unborn, staged, unstaged, untracked, conflicted, changed_files)
+             VALUES (1, ?1, 'proj', 'main', 0, 0, 0, 1, 0, 0, 1)",
+            rusqlite::params![rp],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO file_scans (started_at, finished_at, root_count, file_count) VALUES (?1, ?1, 1, 1)",
+            rusqlite::params![(now - 86_400) as i64],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO indexed_files (root, rel_path, size, mtime_ns, ext, hash, sensitive, last_scan)
+             VALUES (?1, 'proj/README.md', 24, 1, 'md', NULL, 0, 1)",
+            rusqlite::params![root_str],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO file_excerpts (file_id, content) VALUES (1, 'needle documentation text')",
+            [],
+        )
+        .unwrap();
+    }
+
+    // Trigger v2 -> v3 upgrade via `ares note`.
+    let mut note_env = s.env();
+    note_env.cwd = r;
+    let (c, _, err) = go(&["note", "after upgrade"], &note_env);
+    assert_eq!(c, 0, "{err}");
+
+    // scan
+    let (c, out, err) = go(&["scan"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Recorded scan #2"), "{out}");
+
+    // watch (1 cycle via FakeClock)
+    let mut out_w = Vec::new();
+    let mut err_w = Vec::new();
+    let mut clock = OneShotClock(now + 1800);
+    let wc = crate::app::watch_with_clock(
+        &crate::cli::Global::default(),
+        &crate::cli::ReposArgs::default(),
+        &s.env(),
+        &mut clock,
+        &mut out_w,
+        &mut err_w,
+    );
+    assert_eq!(wc, 0, "{}", String::from_utf8_lossy(&err_w));
+    assert!(String::from_utf8_lossy(&out_w).contains("recorded scan #3"));
+
+    // changes
+    let (c, out, err) = go(&["changes", "--since", "7"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Comparing scan #1"), "{out}");
+
+    // history
+    let (c, out, err) = go(&["history", "--days", "7"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("proj"), "{out}");
+
+    // files search
+    let (c, out, err) = go(&["files", "search", "needle"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("proj/README.md"), "{out}");
+
+    // Note survived scan + watch.
+    let (c, out, _) = go(&["note"], &note_env);
+    assert_eq!(c, 0);
+    assert_eq!(out.trim(), "after upgrade");
+}

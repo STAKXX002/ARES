@@ -1366,3 +1366,115 @@ fn today_tie_breaks_some_timestamp_over_none_then_name() {
     );
     assert!(out.contains("Pick up\n  alpha  main"), "{out}");
 }
+
+#[test]
+fn today_shows_notes_under_pick_up_needs_you_and_noted_clean_repos() {
+    let now = 10_000_000u64;
+    let reports = vec![
+        rep("pick", Ok(st_full("main", 0, 1, 0, 0, Some(2), Some(0)))),
+        rep("c1", Ok(st_full("main", 0, 0, 0, 1, Some(0), Some(0)))),
+        rep("d1", Ok(st_full("main", 0, 5, 0, 0, Some(0), Some(0)))),
+        rep("d2", Ok(st_full("main", 0, 4, 0, 0, Some(0), Some(0)))),
+        rep("d3", Ok(st_full("main", 0, 3, 0, 0, Some(0), Some(0)))),
+        rep("d4", Ok(st_full("main", 0, 2, 0, 0, Some(0), Some(0)))),
+        rep(
+            "overflow-noted",
+            Ok(st_full("dev", 0, 0, 0, 0, Some(0), Some(3))),
+        ),
+        rep(
+            "clean-noted",
+            Ok(st_full("main", 0, 0, 0, 0, Some(0), Some(0))),
+        ),
+        rep(
+            "clean-plain",
+            Ok(st_full("main", 0, 0, 0, 0, Some(0), Some(0))),
+        ),
+    ];
+    let last_commits: Vec<Result<Option<u64>, String>> = (0..reports.len())
+        .map(|i| Ok(Some(now - (i as u64 + 1) * 600)))
+        .collect();
+    let attn = crate::attention::build(&reports, None, None);
+    let mut notes = std::collections::HashMap::new();
+    notes.insert(PathBuf::from("/r/pick"), "push after review".to_string());
+    notes.insert(PathBuf::from("/r/c1"), "resolve merge conflict".to_string());
+    notes.insert(
+        PathBuf::from("/r/overflow-noted"),
+        "pull before release".to_string(),
+    );
+    notes.insert(PathBuf::from("/r/clean-noted"), "tag v1.0 next".to_string());
+
+    let out = crate::render::today_styled(
+        &reports,
+        &last_commits,
+        &attn,
+        &notes,
+        &[],
+        now,
+        crate::style::Style::plain(),
+    );
+
+    assert!(out.contains("note: push after review"), "{out}");
+    assert!(out.contains("note: resolve merge conflict"), "{out}");
+    assert!(out.contains("\nNoted\n"), "{out}");
+    assert!(
+        out.contains("overflow-noted")
+            && out.contains("behind")
+            && out.contains("note: pull before release"),
+        "{out}"
+    );
+    assert!(
+        out.contains("clean-noted")
+            && out.contains("(clean)")
+            && out.contains("note: tag v1.0 next"),
+        "{out}"
+    );
+    // 9 total - (1 pick + 5 needs you + 2 noted) = 1 clean remaining (clean-plain).
+    assert!(out.contains("1 more repository (1 clean)."), "{out}");
+}
+
+#[test]
+fn today_sanitizes_and_wraps_notes_within_80_cols_before_colour() {
+    let now = 10_000_000u64;
+    let reports = vec![rep(
+        "alpha",
+        Ok(st_full("main", 0, 0, 0, 0, Some(0), Some(0))),
+    )];
+    let mut notes = std::collections::HashMap::new();
+    notes.insert(
+        PathBuf::from("/r/alpha"),
+        format!("bad \x1b[31m\u{202e}text {}", "word ".repeat(35)),
+    );
+    let attn = crate::attention::build(&reports, None, None);
+
+    let colored = crate::render::today_styled(
+        &reports,
+        &[Ok(Some(now - 60))],
+        &attn,
+        &notes,
+        &[],
+        now,
+        crate::style::Style::from_flags(true, false, false, true),
+    );
+    assert!(!colored.contains("\u{202e}"), "{colored:?}");
+    assert!(!colored.contains("\x1b[31m"), "{colored:?}");
+    assert!(colored.contains("Needs you: nothing else."), "{colored}");
+    assert!(colored.contains("\nNoted\n"), "{colored}");
+    for line in colored.lines() {
+        assert!(
+            visible_cols(line) <= 80,
+            "line exceeds 80 cols ({}): {line}",
+            visible_cols(line)
+        );
+    }
+
+    let no_color = crate::render::today_styled(
+        &reports,
+        &[Ok(Some(now - 60))],
+        &attn,
+        &notes,
+        &[],
+        now,
+        crate::style::Style::from_flags(true, true, false, true),
+    );
+    assert!(!no_color.contains("\x1b["), "{no_color:?}");
+}

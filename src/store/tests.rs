@@ -584,3 +584,82 @@ fn scans_since_and_snapshots_since_filter_window_and_preserve_empty_scans() {
     assert!(s.scans_since(1000).unwrap().is_empty());
     assert!(s.snapshots_since(1000).unwrap().is_empty());
 }
+
+#[test]
+fn open_read_only_does_not_create_or_migrate_v2_database() {
+    let t = TempDir::new();
+    let missing = t.path().join("missing.db");
+    assert!(Store::open_read_only(&missing).unwrap().is_none());
+    assert!(!missing.exists());
+
+    let db = t.path().join("v2.db");
+    {
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch(MIGRATIONS[0]).unwrap();
+        c.execute_batch(MIGRATIONS[1]).unwrap();
+        c.execute_batch("PRAGMA user_version = 2;").unwrap();
+    }
+    let before = fs::read(&db).unwrap();
+    let (s, ver) = Store::open_read_only(&db).unwrap().unwrap();
+    assert_eq!(ver, 2);
+    drop(s);
+    let after = fs::read(&db).unwrap();
+    assert_eq!(before, after, "open_read_only must not migrate v2 database");
+
+    let c = Connection::open(&db).unwrap();
+    let still_ver: i64 = c
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(still_ver, 2);
+
+    let link = t.path().join("link.db");
+    std::os::unix::fs::symlink(&db, &link).unwrap();
+    assert!(Store::open_read_only(&link).is_err());
+}
+
+#[test]
+fn notes_persist_across_scan_history_pruning() {
+    let mut s = Store::open_in_memory().unwrap();
+    let p = Path::new("/r/alpha");
+    s.set_note(p, "keep this note", 100).unwrap();
+    for i in 1..=5 {
+        s.record_scan_keeping(100 + i, &[ok("alpha", 1, Some(1))], 2)
+            .unwrap();
+    }
+    assert_eq!(s.scans_since(0).unwrap().len(), 2);
+    assert_eq!(s.get_note(p).unwrap().as_deref(), Some("keep this note"));
+}
+
+#[test]
+fn notes_upsert_replace_clear_and_match_canonical_path() {
+    let t = TempDir::new();
+    let real = t.path().join("real");
+    let repo = real.join("proj");
+    fs::create_dir_all(&repo).unwrap();
+    let link = t.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let via_link = link.join("proj");
+
+    let mut s = Store::open_in_memory().unwrap();
+    assert_eq!(s.get_note(&repo).unwrap(), None);
+    s.set_note(&via_link, "first note", 10).unwrap();
+    assert_eq!(s.get_note(&repo).unwrap().as_deref(), Some("first note"));
+    assert_eq!(
+        s.get_note(&via_link).unwrap().as_deref(),
+        Some("first note")
+    );
+    s.set_note(&repo, "updated note", 20).unwrap();
+    assert_eq!(
+        s.get_note(&via_link).unwrap().as_deref(),
+        Some("updated note")
+    );
+    let all = s.load_notes().unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(
+        all.get(&canonical_repo_key(&repo)).map(String::as_str),
+        Some("updated note")
+    );
+    assert!(s.clear_note(&via_link).unwrap());
+    assert!(!s.clear_note(&repo).unwrap());
+    assert_eq!(s.get_note(&repo).unwrap(), None);
+}

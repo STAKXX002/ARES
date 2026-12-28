@@ -609,3 +609,33 @@ fn completions_and_man_only_print_to_stdout_and_touch_nothing_on_disk() {
     assert!(!t.path().join("data").exists());
     assert!(gh.calls().is_empty());
 }
+
+#[test]
+fn note_parses_show_save_clear_and_rejects_conflicts() {
+    assert_eq!(
+        cmd("note"),
+        Command::Note(NoteArgs {
+            text: None,
+            clear: false
+        })
+    );
+    assert_eq!(
+        cmd("note --clear"),
+        Command::Note(NoteArgs {
+            text: None,
+            clear: true
+        })
+    );
+    assert_eq!(
+        parse(&["note".into(), "finish docs".into()])
+            .unwrap()
+            .command,
+        Command::Note(NoteArgs {
+            text: Some("finish docs".into()),
+            clear: false
+        })
+    );
+    assert!(err("note --clear oops").contains("cannot be combined"));
+    assert!(err("note one two").contains("single text argument"));
+    assert!(err("note --bogus").contains("unknown option"));
+}
