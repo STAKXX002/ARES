@@ -2,12 +2,8 @@
 
 **Autonomous Runtime and Environment Supervisor**
 
-A lightweight personal development environment supervisor for Ubuntu.
-ARES inspects your local Git repositories, tracks what needs attention, and
-keeps optional per-repository next-step notes in its own SQLite database.
-
-> Core principle: ARES observes deterministically, reasons selectively,
-> and acts only with authorization.
+Inspects local Git repositories on Ubuntu, shows what needs attention, and
+keeps optional per-repository next-step notes in SQLite.
 
 ## What `ares` shows
 
@@ -103,8 +99,7 @@ only `~/.config/systemd/user/ares.service` with `--yes`.
 - [Configuration](docs/configuration.md): `config.toml` options and defaults
 - [AI layer](docs/ai.md): local Ollama, `--explain`, verification, and aliasing
 - [GitHub access](docs/github.md): `--online`, CI checks, fetch status, and notifications
-- [Development](docs/development.md): builds, CI, dependencies, benchmarks,
-  roadmap, and known limitations
+- [Development](docs/development.md): builds, CI, dependencies, and known limitations
 - [Security model](SECURITY.md): enforced guarantees and review log
 - [Changelog](CHANGELOG.md): summary of changes
 - [License](LICENSE): MIT

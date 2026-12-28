@@ -144,7 +144,3 @@ it up on GitHub, and your local changes to it (uncommitted files, unpushed
 commits) are still reported. The other account's name is never sent to the
 model. Without `accounts`, nothing can be recognised as a clone, and `ares ask`
 prints a tip when it finds repositories on GitHub. Other commands are unchanged.
-
-See also: [ai-evaluation.md](ai-evaluation.md) for local Ollama benchmark
-notes and [decisions/0001-cloud-backend.md](decisions/0001-cloud-backend.md)
-for the proposed (unimplemented) cloud backend design.
