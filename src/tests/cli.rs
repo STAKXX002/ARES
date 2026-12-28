@@ -584,6 +584,7 @@ fn completions_and_man_only_print_to_stdout_and_touch_nothing_on_disk() {
         cwd: t.path().to_path_buf(),
         now_secs: 1_700_000_000,
         gh_program: gh.program.clone(),
+        notify_program: std::path::PathBuf::from("/nonexistent/notify-send"),
         stdout_is_tty: false,
         stderr_is_tty: false,
         no_color: false,

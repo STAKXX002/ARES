@@ -1,4 +1,5 @@
 mod ai;
+mod alerts;
 mod app;
 mod attention;
 mod changes;

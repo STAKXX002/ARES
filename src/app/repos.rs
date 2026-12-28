@@ -85,6 +85,8 @@ pub(super) fn cmd_config(
             "watch.online_every: (ignored; ares watch is offline only)"
         );
     }
+    let _ = writeln!(out, "alerts.enabled:     {}", cfg.alerts.enabled);
+    let _ = writeln!(out, "alerts.unpushed_days: {}", cfg.alerts.unpushed_days);
     0
 }
 

@@ -51,6 +51,7 @@ impl Sandbox {
             cwd: self.root.path().to_path_buf(),
             now_secs: DAY * 86_400,
             gh_program: PathBuf::from("/nonexistent/gh"),
+            notify_program: PathBuf::from("/nonexistent/notify-send"),
         }
     }
 

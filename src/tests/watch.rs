@@ -50,6 +50,7 @@ fn sandbox_env(t: &TempDir, gh: &FakeGh) -> Env {
         cwd: t.path().to_path_buf(),
         now_secs: 1_700_000_000,
         gh_program: gh.program.clone(),
+        notify_program: std::path::PathBuf::from("/nonexistent/notify-send"),
         stdout_is_tty: false,
         stderr_is_tty: false,
         no_color: false,

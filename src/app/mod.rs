@@ -37,6 +37,8 @@ pub struct Env {
     pub now_secs: u64,
     /// The GitHub CLI program. Always `gh` in real use; tests substitute a fake.
     pub gh_program: PathBuf,
+    /// Desktop notification program. Always `notify-send` in real use; tests substitute a fake.
+    pub notify_program: PathBuf,
     /// Whether standard output is a terminal, where colors, Unicode symbols,
     /// and typing animations may be used.
     pub stdout_is_tty: bool,
@@ -63,6 +65,7 @@ impl Env {
             term_is_dumb: env::var("TERM").is_ok_and(|t| t == "dumb"),
             utf8_locale: crate::style::env_is_utf8(),
             gh_program: PathBuf::from("gh"),
+            notify_program: PathBuf::from("notify-send"),
             now_secs: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
@@ -117,6 +120,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::FilesSearch(s) => files::cmd_files_search(&inv.global, &s, env, out, err),
         Command::FilesDuplicates(d) => files::cmd_files_duplicates(&inv.global, &d, env, out, err),
         Command::Service(s) => service::cmd_service(&inv.global, &s, env, out, err),
+        Command::Alerts(a) => watch::cmd_alerts(&inv.global, a, env, out, err),
         Command::Completions(shell) => {
             let _ = write!(out, "{}", cli::completions(shell));
             0

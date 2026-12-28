@@ -112,6 +112,16 @@ const MIGRATIONS: &[&str] = &[
         updated_at INTEGER NOT NULL
     ) WITHOUT ROWID;
     ",
+    // Version 4: persistent desktop alert episodes (survives restarts and pruning).
+    "
+    CREATE TABLE alert_state (
+        path       TEXT    NOT NULL,
+        kind       TEXT    NOT NULL,
+        first_seen INTEGER NOT NULL,
+        alerted_at INTEGER,
+        PRIMARY KEY (path, kind)
+    ) WITHOUT ROWID;
+    ",
 ];
 
 /// Maximum number of characters allowed in a repository next-step note.
@@ -175,6 +185,15 @@ impl From<rusqlite::Error> for StoreError {
 pub struct RepoNote {
     pub text: String,
     pub updated_at: u64,
+}
+
+/// Persisted alert episode row for `ares watch` desktop alerts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertRow {
+    pub path: String,
+    pub kind: String,
+    pub first_seen: u64,
+    pub alerted_at: Option<u64>,
 }
 
 /// A recorded scan.
@@ -439,6 +458,70 @@ impl Store {
             .conn
             .execute("DELETE FROM repo_notes WHERE path = ?1", params![key])?;
         Ok(changed > 0)
+    }
+
+    /// Load all persisted desktop alert state rows.
+    pub fn load_alert_state(&self) -> Result<Vec<AlertRow>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path, kind, first_seen, alerted_at FROM alert_state")?;
+        let rows = stmt.query_map([], |r| {
+            let first: i64 = r.get(2)?;
+            let alerted: Option<i64> = r.get(3)?;
+            Ok(AlertRow {
+                path: r.get(0)?,
+                kind: r.get(1)?,
+                first_seen: first.max(0) as u64,
+                alerted_at: alerted.map(|v| v.max(0) as u64),
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Apply newly opened and resolved alert episodes in one transaction.
+    pub fn apply_alert_updates(
+        &mut self,
+        upserts: &[(String, &str, u64)],
+        deletes: &[(String, &str)],
+    ) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        for (path, kind, first_seen) in upserts {
+            tx.execute(
+                "INSERT INTO alert_state (path, kind, first_seen, alerted_at)
+                 VALUES (?1, ?2, ?3, NULL)
+                 ON CONFLICT(path, kind) DO NOTHING",
+                params![path, kind, *first_seen as i64],
+            )?;
+        }
+        for (path, kind) in deletes {
+            tx.execute(
+                "DELETE FROM alert_state WHERE path = ?1 AND kind = ?2",
+                params![path, kind],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Mark alert episodes as notified after `notify-send` succeeds.
+    pub fn mark_alerts_sent(
+        &mut self,
+        items: &[(String, &str)],
+        at: u64,
+    ) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        for (path, kind) in items {
+            tx.execute(
+                "UPDATE alert_state SET alerted_at = ?3 WHERE path = ?1 AND kind = ?2",
+                params![path, kind, at as i64],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     #[cfg(test)]

@@ -17,7 +17,20 @@ pub struct Config {
     pub ai: AiConfig,
     pub index: IndexConfig,
     pub watch: WatchConfig,
+    pub alerts: AlertsConfig,
 }
+
+/// Settings for optional desktop alerts from `ares watch`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertsConfig {
+    /// Off by default; set true to invoke `notify-send`.
+    pub enabled: bool,
+    /// Days of continuously observed unpushed work before alerting.
+    pub unpushed_days: u64,
+}
+
+pub const DEFAULT_ALERTS_UNPUSHED_DAYS: u64 = 3;
+pub const MAX_ALERTS_UNPUSHED_DAYS: u64 = 365;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanConfig {
@@ -182,6 +195,10 @@ impl Default for Config {
             watch: WatchConfig {
                 interval_minutes: DEFAULT_WATCH_INTERVAL_MINUTES,
                 online_every_ignored: false,
+            },
+            alerts: AlertsConfig {
+                enabled: false,
+                unpushed_days: DEFAULT_ALERTS_UNPUSHED_DAYS,
             },
         }
     }

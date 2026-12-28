@@ -53,6 +53,7 @@ fn test_env(t: &TempDir) -> Env {
         cwd: t.path().to_path_buf(),
         now_secs: 1_700_000_000,
         gh_program: PathBuf::from("/nonexistent/gh"),
+        notify_program: PathBuf::from("/nonexistent/notify-send"),
         stdout_is_tty: false,
         stderr_is_tty: false,
         no_color: false,

@@ -114,6 +114,7 @@ fn recent_command_is_offline_read_only_and_never_leaks_subjects_to_ai_facts() {
         cwd: t.path().to_path_buf(),
         now_secs: 1_700_001_000,
         gh_program: gh.program.clone(),
+        notify_program: std::path::PathBuf::from("/nonexistent/notify-send"),
         stdout_is_tty: false,
         stderr_is_tty: false,
         no_color: false,

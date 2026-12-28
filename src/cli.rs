@@ -34,6 +34,7 @@ pub enum Command {
     FilesSearch(SearchArgs),
     FilesDuplicates(DuplicatesArgs),
     Service(ServiceArgs),
+    Alerts(AlertsAction),
     Completions(Shell),
     Man,
 }
@@ -55,6 +56,12 @@ impl Shell {
             _ => None,
         }
     }
+}
+
+/// Subcommand of `ares alerts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlertsAction {
+    Test,
 }
 
 /// Subcommand of `ares service`.
@@ -196,6 +203,7 @@ pub const COMMANDS: &[&str] = &[
     "index",
     "files",
     "service",
+    "alerts",
     "completions",
     "man",
     "config",
@@ -369,6 +377,12 @@ const SERVICE_SUBCOMMANDS: &[SubcommandSpec] = &[
     },
 ];
 
+const ALERTS_SUBCOMMANDS: &[SubcommandSpec] = &[SubcommandSpec {
+    name: "test",
+    flags: &[],
+    description: "Send a sample desktop notification using notify-send",
+}];
+
 const COMPLETIONS_SUBCOMMANDS: &[SubcommandSpec] = &[
     SubcommandSpec {
         name: "bash",
@@ -492,6 +506,13 @@ const SPECS: &[CommandSpec] = &[
         summary: "Print, install, or remove the systemd user service unit",
         flags: &[],
         subcommands: SERVICE_SUBCOMMANDS,
+    },
+    CommandSpec {
+        name: "alerts",
+        synopsis: "test",
+        summary: "Send a sample desktop notification via notify-send",
+        flags: &[],
+        subcommands: ALERTS_SUBCOMMANDS,
     },
     CommandSpec {
         name: "completions",
@@ -633,6 +654,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
             "index" => Command::Index(parse_scan_args(&rest[1..], "index", Allowed::NONE)?),
             "files" => parse_files(&rest[1..])?,
             "service" => parse_service(&rest[1..])?,
+            "alerts" => Command::Alerts(parse_alerts(&rest[1..])?),
             "completions" => Command::Completions(parse_completions(&rest[1..])?),
             "man" => {
                 if rest.len() > 1 {
@@ -823,6 +845,24 @@ fn parse_completions(args: &[String]) -> Result<Shell, CliError> {
             "unknown shell '{shell}'. Supported: bash, zsh, fish"
         ))
     })
+}
+
+fn parse_alerts(args: &[String]) -> Result<AlertsAction, CliError> {
+    let Some(sub) = args.first() else {
+        return Err(cli_err("'alerts' needs a subcommand: 'test'"));
+    };
+    if sub != "test" {
+        return Err(cli_err(format!(
+            "unknown 'alerts' subcommand '{sub}'. Available subcommands: test"
+        )));
+    }
+    if args.len() > 1 {
+        return Err(cli_err(format!(
+            "unexpected argument '{}' for 'alerts test'",
+            args[1]
+        )));
+    }
+    Ok(AlertsAction::Test)
 }
 
 fn parse_service(args: &[String]) -> Result<Command, CliError> {

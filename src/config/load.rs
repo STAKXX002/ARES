@@ -5,9 +5,9 @@
 
 use super::toml_lite::{self, Entry, Value};
 use super::{
-    Config, MAX_AI_TIMEOUT_SECS, MAX_INDEX_FILES, MAX_INDEX_HASH_BYTES, MAX_INDEX_TIMEOUT_SECS,
-    MAX_PARALLEL_LIMIT, MAX_STALE_DAYS, MAX_WATCH_INTERVAL_MINUTES, MIN_AI_TIMEOUT_SECS,
-    MIN_WATCH_INTERVAL_MINUTES,
+    Config, MAX_AI_TIMEOUT_SECS, MAX_ALERTS_UNPUSHED_DAYS, MAX_INDEX_FILES, MAX_INDEX_HASH_BYTES,
+    MAX_INDEX_TIMEOUT_SECS, MAX_PARALLEL_LIMIT, MAX_STALE_DAYS, MAX_WATCH_INTERVAL_MINUTES,
+    MIN_AI_TIMEOUT_SECS, MIN_WATCH_INTERVAL_MINUTES,
 };
 use crate::ai::ollama::valid_model_name;
 use std::error::Error;
@@ -178,6 +178,11 @@ impl Config {
                 ("watch", "online_every") => {
                     // Accepted for backward compatibility with older configs; ignored.
                     cfg.watch.online_every_ignored = true;
+                }
+                ("alerts", "enabled") => cfg.alerts.enabled = want_bool(e)?,
+                ("alerts", "unpushed_days") => {
+                    cfg.alerts.unpushed_days =
+                        want_int(e, 1, MAX_ALERTS_UNPUSHED_DAYS as i64)? as u64
                 }
                 ("ui", "animate") => cfg.ui.animate = want_bool(e)?,
                 ("ui", "voice") => match &e.value {

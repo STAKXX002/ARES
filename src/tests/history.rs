@@ -58,6 +58,7 @@ fn sandbox_env(t: &TempDir, now_secs: u64) -> Env {
         cwd: t.path().to_path_buf(),
         now_secs,
         gh_program: gh.program,
+        notify_program: std::path::PathBuf::from("/nonexistent/notify-send"),
         stdout_is_tty: false,
         stderr_is_tty: false,
         no_color: false,
