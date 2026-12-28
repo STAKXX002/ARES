@@ -40,12 +40,25 @@ Requires Rust `1.89` or newer, `git`, and a C compiler such as `gcc`
 `rusqlite` with `bundled`, so the first build takes about a minute.
 
 ```bash
-cargo install --path . --locked
+scripts/install.sh            # install or update (asks for scan folders if no config exists)
+scripts/install.sh --service  # also install, enable, and restart the watch service
 ```
 
-Or build without installing:
+`scripts/install.sh` is safe to run repeatedly: it runs
+`cargo install --path . --locked`, never overwrites an existing config, and
+restarts `ares.service` if it is already running.
+
+To update later:
 
 ```bash
+git pull
+scripts/install.sh
+```
+
+To install manually or build without installing:
+
+```bash
+cargo install --path . --locked
 cargo build --release
 ./target/release/ares repos ~/code
 ```
