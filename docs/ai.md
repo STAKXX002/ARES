@@ -1,0 +1,150 @@
+# Asking questions (AI layer)
+
+ARES is useful without any AI, and always will be. For attention questions
+(common phrasings such as "what needs attention?" or "which repos need
+attention?"), `ares ask` prints the deterministically ranked list
+(conflicted, failing CI, unpushed, uncommitted, behind; unreadable repos shown
+separately) immediately without waiting for Ollama. Pass `--explain` to also
+ask a local model through [Ollama](https://ollama.com) to word the ranked
+list; nothing leaves your computer. Other questions still use Ollama by
+default, and print the measured facts if Ollama is unavailable.
+
+One-time setup:
+
+```bash
+ollama pull qwen2.5:1.5b          # or any model you prefer
+```
+
+Then choose the model in `~/.config/ares/config.toml`:
+
+```toml
+[ai]
+model = "qwen2.5:1.5b"
+```
+
+and ask:
+
+```bash
+ares ask "which projects need attention?" --root ~/projects            # instant ranked list, no Ollama
+ares ask "which projects need attention?" --root ~/projects --explain  # add local Ollama wording
+ares ask "which projects need attention?" --root ~/projects --online   # include GitHub facts
+ares ask "what is neglected?" --model llama3.2:3b --alias --root ~/projects
+```
+
+`--model` overrides `[ai] model` for one run. The question is the only
+positional argument, so paths go through `--root` (or `[scan] roots`).
+
+Answers appear while the model is still writing: each statement is shown the
+moment it has been checked, and on a terminal it is typed out a character at a
+time (`[ui] animate = false` turns the typing off). Only statements that have
+passed the checks are ever shown, so nothing unverified appears and then gets
+taken back. If the model is cut off at its length limit, the statements it had
+finished are still shown.
+
+What you get back is a short list of statements, each followed by the fact
+ids it rests on:
+
+```text
+- StakHAL has 7 files uncommitted (6 unstaged, 1 untracked). [F7]
+- StakOS has had no commit for 109 days. [F15]
+
+Answered by qwen2.5:1.5b through Ollama on this machine; statements are checked against measured facts, this is a summary not advice.
+```
+
+How the answer is checked, before you see it:
+
+- every cited id must be a real fact;
+- every number in a statement must appear in the facts it cites;
+- every repository it names must be the subject of a fact it cites, and a
+  statement citing repository facts must name a repository;
+- a statement's claim category must match the kinds of the facts it cites;
+- a statement that cites nothing may not contain a number or a repository
+  name, and is marked `(inferred, no fact cited)`.
+
+Statements that fail are not shown. ARES says how many were rejected and why,
+and `--show-rejected` also prints what the model actually said, so you can see
+whether a rejection was a real mistake or the checker being strict.
+If the model is unreachable or not configured, ARES says so and exits with an
+error while still printing the measured facts (or the ranked attention list,
+which is already on screen). If the reply is unusable, or nothing in it
+verifies, ARES prints the measured facts themselves instead, so `ares ask` is
+never worse than `ares status`.
+
+These checks catch invented numbers, invented citations, and claims attached
+to the wrong repository. They cannot judge whether a sentence is a good
+reading of the facts, so treat the result as a summary, not advice, and use
+the cited ids to look at the facts behind it. Small models make mistakes: a
+1.5B model will have more rejected statements than a 7B one, and that is the
+checker doing its job.
+
+While it works, `ares ask` prints timings on stderr: how long the local scan,
+GitHub, and the model each took, so a slow answer can be traced to its cause.
+The first question after Ollama starts can be slow while the model loads.
+`[ai] timeout_secs` (default 120) sets how long ARES waits, and
+`unload_after = true` frees the model's memory after every answer (which makes
+every question pay the loading time again). `--online` adds a few GitHub
+requests per repository, so leave it off when you only want a quick local answer.
+
+The wait before the first statement is the model reading the facts and writing
+its first sentence, which is the part a faster model or a GPU speeds up. A model
+cannot be made faster by fine-tuning it for this; a smaller or more heavily
+quantized model, or one running on a GPU, is faster, at some cost in quality.
+
+If many statements are rejected, try a larger model (`ollama pull qwen2.5:3b`,
+then `--model qwen2.5:3b`) and use `--show-rejected` to see what it said.
+
+## What a model receives
+
+```bash
+ares ask "which projects are neglected?" --dry-run --root ~/projects
+```
+
+prints the complete payload and sends nothing. It is built from numbered
+**facts**, one fixed sentence each:
+
+```json
+{"id":"F3","kind":"uncommitted","repo":"StakOS","text":"has 2 files uncommitted (0 staged, 0 unstaged, 2 untracked)."}
+{"id":"F4","kind":"quiet","repo":"StakOS","text":"has been quiet for 107 days since its last commit."}
+```
+
+What goes in: counts and ages that ARES read itself (uncommitted files,
+days continuously dirty from stored scans, unpushed commits, days since the
+last commit, and with `--online`, GitHub pull request, issue, CI, fetch, and
+unread notification counts), plus the repository's directory name.
+
+What never goes in: file contents, commit messages, notification titles, branch
+names, workflow names, repository notes, git or `gh` error text, remote URLs,
+or paths. Facts are fixed sentences filled with numbers, so
+repository-controlled text cannot reach a model except the directory name,
+which is JSON-escaped and length-limited.
+
+`--alias` replaces directory names with `R1`, `R2`, ... in the payload; the
+answer is shown with the real names again, and nothing real is sent.
+
+Facts are numbered in priority order (conflicts and unreadable repos first), and
+if there are too many, the lowest-priority ones are left out and counted.
+
+## Clones of other people's projects
+
+A cloned or forked project's last commit is usually someone else's, and its pull
+requests and issues belong to its owner. To avoid calling such a project
+"neglected", list your own accounts:
+
+```toml
+[github]
+accounts = ["STAKXX002", "my-org"]
+```
+
+ARES then compares the owner in each repository's `origin` URL with your list
+(ignoring case, and without any network access). A repository whose origin
+belongs to someone else gets one fact saying it is a clone of another account's
+project. Its quiet time and GitHub activity (pull requests, issues, CI, new
+commits) are left out of what the model sees, `ares ask --online` does not look
+it up on GitHub, and your local changes to it (uncommitted files, unpushed
+commits) are still reported. The other account's name is never sent to the
+model. Without `accounts`, nothing can be recognised as a clone, and `ares ask`
+prints a tip when it finds repositories on GitHub. Other commands are unchanged.
+
+See also: [ai-evaluation.md](ai-evaluation.md) for local Ollama benchmark
+notes and [decisions/0001-cloud-backend.md](decisions/0001-cloud-backend.md)
+for the proposed (unimplemented) cloud backend design.

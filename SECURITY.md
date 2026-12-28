@@ -91,7 +91,7 @@ you invoke them explicitly. They do so by running your own `gh`.
   such as `repo` and `workflow`, which could modify things. ARES cannot be
   stopped by GitHub from misbehaving with that token, so its safety here
   rests on the closed request list above. For server-side enforcement, run
-  with a read-only fine-grained token in `GH_TOKEN` (see the README).
+  with a read-only fine-grained token in `GH_TOKEN` (see [docs/github.md](docs/github.md)).
 - **Output is bounded and checked.** `gh` runs with a timeout in its own
   process group, with its output size capped. JSON is parsed with a depth
   limit, types are checked, and strings are length-limited. Text that came
