@@ -1,0 +1,293 @@
+use super::{load_config, resolve_voice, Env, StderrProgress};
+use crate::attention;
+use crate::cli::{Global, NoteArgs};
+use crate::config;
+use crate::discovery;
+use crate::render;
+use crate::repo;
+use crate::store::Store;
+use std::io::Write;
+use std::path::Path;
+
+pub(super) fn cmd_today(
+    global: &Global,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let (cfg, path, _) = match load_config(global, env) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = writeln!(err, "ares: {e}");
+            return 1;
+        }
+    };
+    if let Err(e) = resolve_voice(global, &cfg) {
+        let _ = writeln!(err, "ares: {e}");
+        return 2;
+    }
+    if cfg.scan.roots.is_empty() {
+        let where_ = path
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "your config file".to_string());
+        let _ = writeln!(out, "No scan roots configured yet.");
+        let _ = writeln!(out, "Add roots to {where_}:");
+        let _ = writeln!(out);
+        let _ = writeln!(out, "  [scan]");
+        let _ = writeln!(out, "  roots = [\"~/code\"]");
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "Or run `ares repos ~/code`. Use `ares help` for all commands."
+        );
+        return 0;
+    }
+
+    let found = discovery::discover(&cfg.scan.roots, &cfg.scan_options());
+    let timeout = cfg.git_timeout();
+    let workers = cfg.git.max_parallel;
+    let check_accounts = !cfg.github.accounts.is_empty();
+
+    let fused = {
+        let progress = StderrProgress::new("Scanning repositories", env.stderr_is_tty);
+        let cb = |d: usize, t: usize| progress.update(d, t);
+        let res = repo::par_map_progress(
+            &found.repos,
+            workers,
+            |path| {
+                let rep = repo::inspect(path, timeout);
+                let last = repo::last_commit_time(path, timeout);
+                let origin = if check_accounts {
+                    let remote = repo::remote_report(path, timeout);
+                    repo::origin_of(&remote.remote, &cfg.github.accounts)
+                } else {
+                    repo::Origin::Unknown
+                };
+                (rep, last, origin)
+            },
+            Some(&cb),
+        );
+        progress.finish();
+        res
+    };
+
+    let mut reports = Vec::with_capacity(fused.len());
+    let mut last_commits = Vec::with_capacity(fused.len());
+    let mut origins = Vec::with_capacity(fused.len());
+    for (rep, last, origin) in fused {
+        reports.push(rep);
+        last_commits.push(last);
+        origins.push(origin);
+    }
+    let origin_slice = check_accounts.then_some(origins.as_slice());
+    let attn = attention::build(&reports, None, origin_slice);
+
+    let mut repo_notes = std::collections::HashMap::new();
+    if let Some(db) = config::data_path_from(
+        env.xdg_data_home.as_deref(),
+        env.home.as_deref().and_then(Path::to_str),
+    ) {
+        match Store::open_read_only(&db) {
+            Ok(Some((store, ver))) if ver >= 3 => match store.load_notes() {
+                Ok(all_notes) => {
+                    for r in &reports {
+                        let key = crate::store::canonical_repo_key(&r.path);
+                        if let Some(n) = all_notes.get(&key) {
+                            repo_notes.insert(r.path.clone(), n.clone());
+                        }
+                    }
+                }
+                Err(e) => {
+                    let msg = crate::redact::clean_terminal(&e.to_string(), ' ');
+                    let _ = writeln!(err, "ares: warning: could not read notes: {msg}");
+                }
+            },
+            Ok(Some(_)) | Ok(None) => {}
+            Err(e) => {
+                let msg = crate::redact::clean_terminal(&e.to_string(), ' ');
+                let _ = writeln!(err, "ares: warning: could not read notes: {msg}");
+            }
+        }
+    }
+
+    let _ = write!(
+        out,
+        "{}",
+        render::today_styled(
+            &reports,
+            &last_commits,
+            &attn,
+            &repo_notes,
+            &found.errors,
+            env.now_secs,
+            env.style(),
+        )
+    );
+    0
+}
+
+fn sanitize_note_input(raw: &str) -> Result<String, String> {
+    let cleaned = crate::redact::clean_terminal(raw, ' ')
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() {
+        return Err("note text cannot be empty (use `ares note --clear` to remove it)".to_string());
+    }
+    let count = cleaned.chars().count();
+    if count > crate::store::MAX_NOTE_CHARS {
+        return Err(format!(
+            "note is too long ({count} characters; maximum is {})",
+            crate::store::MAX_NOTE_CHARS
+        ));
+    }
+    Ok(cleaned)
+}
+
+pub(super) fn cmd_note(
+    global: &Global,
+    args: &NoteArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let (cfg, _, _) = match load_config(global, env) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = writeln!(err, "ares: {e}");
+            return 1;
+        }
+    };
+    let Some(repo_root) = discovery::find_repo_root(&env.cwd) else {
+        let _ = writeln!(
+            err,
+            "ares: current directory is not inside a git repository."
+        );
+        return 1;
+    };
+    let repo_name = crate::redact::clean_terminal(
+        &repo_root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| repo_root.display().to_string()),
+        '?',
+    );
+    let db = match config::data_path_from(
+        env.xdg_data_home.as_deref(),
+        env.home.as_deref().and_then(Path::to_str),
+    ) {
+        Some(p) => p,
+        None => {
+            let _ = writeln!(err, "ares: cannot locate database: HOME is not set.");
+            return 1;
+        }
+    };
+
+    if args.clear {
+        match Store::open_read_only(&db) {
+            Ok(Some((store, ver))) if ver >= 3 => match store.get_note(&repo_root) {
+                Ok(None) => {
+                    let _ = writeln!(out, "No note saved for {repo_name}.");
+                    return 0;
+                }
+                Ok(Some(_)) => {}
+                Err(e) => {
+                    let _ = writeln!(err, "ares: could not read note: {e}");
+                    return 1;
+                }
+            },
+            Ok(Some(_)) | Ok(None) => {
+                let _ = writeln!(out, "No note saved for {repo_name}.");
+                return 0;
+            }
+            Err(e) => {
+                let _ = writeln!(err, "ares: could not read note: {e}");
+                return 1;
+            }
+        }
+        return match Store::open(&db).and_then(|mut s| s.clear_note(&repo_root)) {
+            Ok(true) => {
+                let _ = writeln!(out, "Cleared note for {repo_name}.");
+                0
+            }
+            Ok(false) => {
+                let _ = writeln!(out, "No note saved for {repo_name}.");
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(err, "ares: could not clear note: {e}");
+                1
+            }
+        };
+    }
+
+    if let Some(raw) = &args.text {
+        let note = match sanitize_note_input(raw) {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = writeln!(err, "ares: {e}");
+                return 2;
+            }
+        };
+        if let Err(e) =
+            Store::open(&db).and_then(|mut s| s.set_note(&repo_root, &note, env.now_secs))
+        {
+            let _ = writeln!(err, "ares: could not save note: {e}");
+            return 1;
+        }
+        let _ = writeln!(out, "Saved note for {repo_name}.");
+        if cfg.scan.roots.is_empty() {
+            let _ = writeln!(
+                err,
+                "ares: note saved, but no scan roots are configured so bare `ares` won't show it yet."
+            );
+        } else {
+            let target_key = crate::store::canonical_repo_key(&repo_root);
+            let found = discovery::discover(&cfg.scan.roots, &cfg.scan_options());
+            let visible = found
+                .repos
+                .iter()
+                .any(|p| crate::store::canonical_repo_key(p) == target_key);
+            if !visible {
+                let _ = writeln!(
+                    err,
+                    "ares: note saved, but bare `ares` won't show it (repository is outside configured scan roots or skipped by discovery)."
+                );
+            }
+        }
+        return 0;
+    }
+
+    // Show note (strictly read-only, never creates or migrates DB).
+    match Store::open_read_only(&db) {
+        Ok(Some((store, ver))) if ver >= 3 => match store.get_note(&repo_root) {
+            Ok(Some(note)) => {
+                let clean = crate::redact::clean_terminal(&note, ' ')
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(crate::store::MAX_NOTE_CHARS)
+                    .collect::<String>();
+                let _ = writeln!(out, "{clean}");
+                0
+            }
+            Ok(None) => {
+                let _ = writeln!(out, "No note saved for {repo_name}.");
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(err, "ares: could not read note: {e}");
+                1
+            }
+        },
+        Ok(Some(_)) | Ok(None) => {
+            let _ = writeln!(out, "No note saved for {repo_name}.");
+            0
+        }
+        Err(e) => {
+            let _ = writeln!(err, "ares: could not read note: {e}");
+            1
+        }
+    }
+}
