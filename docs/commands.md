@@ -30,7 +30,8 @@ the config file.
 | `ares repos [--dirty] [--root PATH]... [PATH]...` | List repositories and their state. `--dirty` shows only those with uncommitted changes (plus any that could not be read). |
 | `ares status [--root PATH]... [PATH]...` | Overview of which repositories need attention, grouped by reason: conflicted, uncommitted, unpushed, behind, unreadable. |
 | `ares scan [--root PATH]... [PATH]...` | Same report as `status`, and also records a snapshot in ARES's database. Reports how the previous recorded scan compares in size and age. |
-| `ares watch [--interval MINUTES] [--root PATH]... [PATH]...` | Background loop that records a scan snapshot every interval (default `30`, range `5` to `1440` minutes) into ARES's database. Offline only (no network, no LLM). |
+| `ares watch [--interval MINUTES] [--root PATH]... [PATH]...` | Background loop that records a scan snapshot every interval (default `30`, range `5` to `1440` minutes) into ARES's database. Offline only (no network, no LLM). With `[alerts] enabled = true`, sends one combined `notify-send` alert for new merge conflicts and unpushed work observed for at least `[alerts] unpushed_days` days (counted from when ARES first saw the work, not from the commit date), logging one line with the alert count. |
+| `ares alerts test` | Send a sample desktop notification via `notify-send` (offline, never writes to repositories or the database). Works even when `[alerts] enabled = false`. |
 | `ares service print-unit \| install [--yes] \| uninstall [--yes]` | Print a hardened systemd user unit (`print-unit`), or write/remove `~/.config/systemd/user/ares.service` (`install`/`uninstall`, refusing unless `--yes` is given after showing the path and contents). Never runs `systemctl` itself. |
 | `ares changes [--since DAYS]` | Compare recorded scans: by default the last two scans, or with `--since DAYS` the oldest and newest scans inside that window. Reports new/removed repos, dirtiness changes, unpushed changes, branch switches, and readability changes. Read-only. |
 | `ares history [NAME] [--days N]` | Summarize stored scan history over `N` days (default `30`): how many consecutive recent scans each repository has been dirty (and since when), whether unpushed commits persisted, and branch changes across the window. Offline and read-only. |
@@ -177,7 +178,12 @@ The unit executes `ares watch` with `NoNewPrivileges=yes`,
 `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths` limited to
 ARES's data directory (`$XDG_DATA_HOME/ares` or `~/.local/share/ares`),
 `PrivateTmp=yes`, `RestrictAddressFamilies=AF_UNIX`, `MemoryMax=100M`, `CPUQuota=20%`,
-`Nice=10`, and `IOSchedulingClass=idle`. Note that ARES's data directory must
+`Nice=10`, and `IOSchedulingClass=idle`. When `[alerts] enabled = true`,
+`notify-send` uses the user session D-Bus Unix socket, which
+`RestrictAddressFamilies=AF_UNIX` already permits (no directives are loosened).
+If your session does not export `DBUS_SESSION_BUS_ADDRESS` into the user
+manager, run `systemctl --user import-environment DBUS_SESSION_BUS_ADDRESS`.
+Note that ARES's data directory must
 already exist (for example after one `ares scan`) for systemd to mount
 `ReadWritePaths`. To remove it later:
 

@@ -208,7 +208,21 @@ can do:
   data directory (`$XDG_DATA_HOME/ares` or `~/.local/share/ares`). User
   repositories, home files, and system paths are read-only or inaccessible.
 - **Privileges**: `NoNewPrivileges=yes` prevents privilege escalation.
-- **Network**: `RestrictAddressFamilies=AF_UNIX` blocks IP sockets unconditionally.
+- **Database (`alert_state`, schema v4)**: stores canonical repository path,
+  alert kind (`conflict` or `unpushed`), `first_seen`, and `alerted_at` so
+  alerts fire once per problem even across restarts and scan history pruning.
+  Pending alerts (including items summarized under `...and N more`) are marked
+  sent only after `notify-send` succeeds.
+- **Desktop alerts (`notify-send`)**: off by default (`[alerts] enabled = false`).
+  When enabled (or via `ares alerts test`), ARES invokes `notify-send` directly
+  without a shell, with `--app-name=ARES`, `--urgency=normal`, `--` before
+  positional arguments, no stdin, a 5-second timeout, and capped output in its
+  own process group. Repository names are stripped of control/bidi characters and
+  markup-escaped (`&`, `<`, `>`, `"`). Repository notes are never passed into
+  notifications. Missing or failing `notify-send` logs one sanitized warning and
+  never stops `watch`.
+- **Network**: `RestrictAddressFamilies=AF_UNIX` blocks IP sockets unconditionally
+  while still allowing the user session D-Bus Unix socket used by `notify-send`.
 - **Resources**: `MemoryMax=100M`, `CPUQuota=20%`, `Nice=10`, and
   `IOSchedulingClass=idle` cap memory, CPU, and I/O priority.
 
@@ -223,7 +237,7 @@ can do:
 - Three direct dependencies (`rusqlite` with bundled SQLite, `serde_json`,
   and `libc`) plus their transitive crates, pinned in `Cargo.lock`. Review
   lockfile changes like any other code.
-- Child processes (`git`, `gh`) run with no stdin, a timeout, a cap on
+- Child processes (`git`, `gh`, `notify-send`) run with no stdin, a timeout, a cap on
   captured output, and in their own process group, which is killed as a
   whole on timeout.
 - ARES scans only the folders you give it.

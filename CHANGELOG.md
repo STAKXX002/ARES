@@ -107,6 +107,13 @@ repository's commit history (`0.0.1`).
   are configured), keeping `ares help` and `--help` unchanged.
 - Fixed a deadlock when `StderrProgress` wrote to a TTY while `main()` held
   `stderr.lock()`.
+- Added opt-in desktop alerts in `ares watch` via `notify-send` (`[alerts]
+  enabled = false`, `[alerts] unpushed_days = 3` counted from when ARES first
+  saw the unpushed work, not from the commit date), persistent `alert_state`
+  table (schema v4), duplicate-name path disambiguation, combined notifications
+  excluding note text, once-per-outage error logging, one-line alert count
+  logging for `journalctl`, and `ares alerts test`. Kept the systemd user unit
+  hardening unchanged (`RestrictAddressFamilies=AF_UNIX` permits D-Bus).
 - Extended `ares note --repo` / `-r` to accept full, relative, and trailing
   paths (such as `group/webshop`) so top-level and nested clones are both
   selectable. Ambiguous matches print a unique `try:` command per repository

@@ -39,6 +39,11 @@ timeout_secs = 60             # time budget per `ares index` run (1 to 3600)
 [watch]
 interval_minutes = 30         # scan interval for `ares watch`, 5 to 1440
                               # (older `online_every` keys are still accepted and ignored)
+
+[alerts]
+enabled = false               # opt-in desktop notifications via `notify-send` in `ares watch`
+unpushed_days = 3             # 1 to 365; counted from when ARES first saw the unpushed work,
+                              # not from the commit date
 ```
 
 Unknown keys are errors, so typos are caught rather than ignored. The parser
