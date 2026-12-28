@@ -31,12 +31,12 @@ fn rep(name: &str, changed: usize, ahead: u32) -> RepoReport {
 /// Facts (ids shown for the sample):
 ///  F1 summary, F2 summary, F3 StakOS uncommitted (3 files),
 ///  F4 ARES unpushed (10 commits), F5 StakOS quiet (108 days),
-///  F6 STM32_NEST quiet (200 days)
+///  F6 weather-cli quiet (200 days)
 fn facts() -> Facts {
     let reports = vec![
         rep("StakOS", 3, 0),
         rep("ARES", 0, 10),
-        rep("STM32_NEST", 0, 0),
+        rep("weather-cli", 0, 0),
     ];
     let stale = StaleReport {
         days: 90,
@@ -50,8 +50,8 @@ fn facts() -> Facts {
                 unpushed: 0,
             },
             StaleItem {
-                name: "STM32_NEST".into(),
-                path: Path::new("/r/STM32_NEST").into(),
+                name: "weather-cli".into(),
+                path: Path::new("/r/weather-cli").into(),
                 age_days: 200,
                 dirty_files: 0,
                 unpushed: 0,
@@ -204,11 +204,11 @@ fn a_statement_that_matches_its_citations_is_verified() {
 #[test]
 fn a_statement_about_several_repositories_needs_a_citation_for_each() {
     assert_eq!(
-        verdict("StakOS and STM32_NEST are quiet.", &["F5", "F6"]),
+        verdict("StakOS and weather-cli are quiet.", &["F5", "F6"]),
         Verdict::Verified
     );
-    let r = verdict("StakOS and STM32_NEST are quiet.", &["F5"]);
-    assert!(rejected(&r).contains("STM32_NEST"), "{r:?}");
+    let r = verdict("StakOS and weather-cli are quiet.", &["F5"]);
+    assert!(rejected(&r).contains("weather-cli"), "{r:?}");
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn numbers_from_any_cited_fact_or_the_repository_name_are_allowed() {
     );
     // The 32 in the repository name is part of the subject of F6.
     assert_eq!(
-        verdict("STM32_NEST has had no commit for 200 days.", &["F6"]),
+        verdict("weather-cli has had no commit for 200 days.", &["F6"]),
         Verdict::Verified
     );
     // A number from a fact that was not cited is not allowed.
@@ -390,7 +390,7 @@ fn de_aliasing_restores_real_names_only_for_exact_alias_tokens() {
         de_alias("R1 and R2 are quiet.", &f),
         "StakOS and ARES are quiet."
     );
-    assert_eq!(de_alias("(R3).", &f), "(STM32_NEST).");
+    assert_eq!(de_alias("(R3).", &f), "(weather-cli).");
     for untouched in [
         "R99 stays",
         "R0 stays",

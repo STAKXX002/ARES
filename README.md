@@ -15,22 +15,22 @@ Running `ares` with no arguments opens the offline, read-only "today" view:
 
 ```text
 Pick up
-  ARES  main  just now  ^ 15 unpushed commits
-    note: Review today view and push commits
+  webshop  main  2 hours ago  ^ 3 unpushed commits
+    note: Check cart tax calculation before pushing
 
 Needs you
-  1  HyprEndfield         * uncommitted  13 modified
-       note: Finish bar config tweaks
-  2  SVP_Project          * uncommitted  7 modified, 1 untracked
-  3  STM32_NEST_S_PORT    * uncommitted  5 untracked
-  4  AA_NS_STM_BLACKPILL  * uncommitted  2 modified
-  5  stm32-learning       * uncommitted  2 modified
+  1  blog-engine  * uncommitted  5 modified
+       note: Finish draft post about caching
+  2  chess-bot    * uncommitted  2 modified, 1 untracked
+  3  weather-cli  * uncommitted  1 untracked
+  4  recipe-api   v behind       4 commits behind
+  5  notes-app    v behind       1 commit behind
 
 Noted
   dotfiles  main  (clean)
     note: Tag v1.2 after updating README
 
-19 more repositories (3 needing attention, 16 clean).
+8 more repositories (1 needing attention, 7 clean).
 ```
 
 ## Install
@@ -84,13 +84,13 @@ only `~/.config/systemd/user/ares.service` with `--yes`.
 
 ## Documentation
 
-- [Command reference](docs/commands.md) — every command, voices, output style,
+- [Command reference](docs/commands.md): every command, voices, output style,
   storage, file indexing, systemd service, completions, and man page
-- [Configuration](docs/configuration.md) — `config.toml` options and defaults
-- [AI layer](docs/ai.md) — local Ollama, `--explain`, verification, and aliasing
-- [GitHub access](docs/github.md) — `--online`, CI checks, fetch status, and notifications
-- [Development](docs/development.md) — builds, CI, dependencies, benchmarks,
+- [Configuration](docs/configuration.md): `config.toml` options and defaults
+- [AI layer](docs/ai.md): local Ollama, `--explain`, verification, and aliasing
+- [GitHub access](docs/github.md): `--online`, CI checks, fetch status, and notifications
+- [Development](docs/development.md): builds, CI, dependencies, benchmarks,
   roadmap, and known limitations
-- [Security model](SECURITY.md) — enforced guarantees and review log
-- [Changelog](CHANGELOG.md) — summary of changes
-- [License](LICENSE) — MIT
+- [Security model](SECURITY.md): enforced guarantees and review log
+- [Changelog](CHANGELOG.md): summary of changes
+- [License](LICENSE): MIT

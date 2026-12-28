@@ -76,7 +76,7 @@ share aligned columns and a consistent symbol/colour style:
   symbols also require a UTF-8 locale; otherwise plain ASCII fallbacks
   (`[!]` / `[CI]` / `^` / `*` / `v` / `ok` / `ERR`) are used.
 - **`NO_COLOR`:** When set to a non-empty value, `NO_COLOR` disables colour
-  only — Unicode symbols remain on a UTF-8 terminal.
+  only. Unicode symbols remain on a UTF-8 terminal.
 - **Attention table:** Fits within 80 columns, wrapping long details, showing
   only non-zero counts (for example, `13 modified` or `7 modified, 1
   untracked`), labeling dirty trees as `uncommitted`, and expanding the repo

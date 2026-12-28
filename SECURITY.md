@@ -57,8 +57,8 @@ or is still only a design target.
 7. **Untrusted text is data.** Directory names, repository notes, indexed file names,
    documentation excerpts, commit subjects, notification titles, and Git error
    text can be attacker-controlled. Control characters in them are replaced or
-   stripped before printing — and always *before* any ANSI color codes are
-   wrapped around them (`Style::paint_untrusted`) — so a crafted name, note, commit,
+   stripped before printing (and always *before* any ANSI color codes are
+   wrapped around them via `Style::paint_untrusted`), so a crafted name, note, commit,
    notification, branch, workflow, or file cannot inject terminal escape
    sequences. Repository notes, commit subjects, branch names, workflow names,
    and notification titles are never passed into AI facts or model payloads.
@@ -80,8 +80,8 @@ you invoke them explicitly. They do so by running your own `gh`.
   fixed `notifications` endpoint with bounded page size. Workflow run queries
   request `actions/runs?per_page=30` and skip `pull_request` events by
   checking each run's `event` field. Only an integer count of failing
-  non-default branches enters AI facts — never branch names, workflow names,
-  or notification titles. There is no way to
+  non-default branches enters AI facts. Branch names, workflow names,
+  and notification titles never do. There is no way to
   add a request body, field flags, another HTTP method (such as `PATCH` or
   `PUT` to mark notifications read), or another endpoint. Concurrent requests
   share a hard cap of `MAX_NETWORK_WORKERS = 8` `gh` subprocesses across

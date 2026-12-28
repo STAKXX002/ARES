@@ -35,12 +35,12 @@ fn rep(name: &str, changed: usize, ahead: u32) -> RepoReport {
 /// Facts (ids shown for the sample):
 ///  F1 summary, F2 summary, F3 StakOS uncommitted (3 files),
 ///  F4 ARES unpushed (10 commits), F5 StakOS quiet (108 days),
-///  F6 STM32_NEST quiet (200 days)
+///  F6 weather-cli quiet (200 days)
 fn facts() -> Facts {
     let reports = vec![
         rep("StakOS", 3, 0),
         rep("ARES", 0, 10),
-        rep("STM32_NEST", 0, 0),
+        rep("weather-cli", 0, 0),
     ];
     let stale = StaleReport {
         days: 90,
@@ -54,8 +54,8 @@ fn facts() -> Facts {
                 unpushed: 0,
             },
             StaleItem {
-                name: "STM32_NEST".into(),
-                path: Path::new("/r/STM32_NEST").into(),
+                name: "weather-cli".into(),
+                path: Path::new("/r/weather-cli").into(),
                 age_days: 200,
                 dirty_files: 0,
                 unpushed: 0,
@@ -334,7 +334,7 @@ fn the_fallback_lists_every_fact_with_its_id_and_real_names() {
         "{text}"
     );
     assert!(
-        text.contains("  F6   STM32_NEST has been quiet for 200 days since its last commit.\n"),
+        text.contains("  F6   weather-cli has been quiet for 200 days since its last commit.\n"),
         "{text}"
     );
     assert!(!text.contains("more"));
