@@ -15,7 +15,7 @@ Running `ares` with no arguments opens the offline, read-only "today" view:
 
 ```text
 Pick up
-  webshop  main  2 hours ago  ^ 3 unpushed commits
+  webshop  main  committed 2 hours ago  ^ 3 unpushed commits
     note: Check cart tax calculation before pushing
 
 Needs you

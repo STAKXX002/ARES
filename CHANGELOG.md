@@ -107,6 +107,16 @@ repository's commit history (`0.0.1`).
   are configured), keeping `ares help` and `--help` unchanged.
 - Fixed a deadlock when `StderrProgress` wrote to a TTY while `main()` held
   `stderr.lock()`.
+- Extended `ares note --repo` / `-r` to accept full, relative, and trailing
+  paths (such as `group/webshop`) so top-level and nested clones are both
+  selectable. Ambiguous matches print a unique `try:` command per repository
+  checked against the current directory, preserving shell-quoted note text or
+  `--clear`.
+- Updated bare `ares` `Pick up` ranking to use the latest of note saved time,
+  modification time across up to 200 changed/untracked files (no symlinks,
+  deleted files skipped, future timestamps clamped to now), and last commit,
+  showing `noted`, `edited`, or `committed` and allowing clean repos with a
+  note.
 - Added `--repo NAME` / `-r NAME` to `ares note` to show, save, or clear notes
   from any directory, matching discovered repositories case-insensitively with
   unique-prefix support, listing paths when ambiguous, and suggesting close
