@@ -615,6 +615,7 @@ fn note_parses_show_save_clear_and_rejects_conflicts() {
     assert_eq!(
         cmd("note"),
         Command::Note(NoteArgs {
+            repo: None,
             text: None,
             clear: false
         })
@@ -622,6 +623,7 @@ fn note_parses_show_save_clear_and_rejects_conflicts() {
     assert_eq!(
         cmd("note --clear"),
         Command::Note(NoteArgs {
+            repo: None,
             text: None,
             clear: true
         })
@@ -631,6 +633,7 @@ fn note_parses_show_save_clear_and_rejects_conflicts() {
             .unwrap()
             .command,
         Command::Note(NoteArgs {
+            repo: None,
             text: Some("finish docs".into()),
             clear: false
         })

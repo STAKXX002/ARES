@@ -75,6 +75,99 @@ pub fn find_repo_root(start: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// Error returned when resolving a repository name against discovered repos.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepoMatchError {
+    /// More than one repository matched (either duplicate exact names or an ambiguous prefix).
+    Ambiguous(Vec<PathBuf>),
+    /// No repository matched; includes up to 5 close name suggestions.
+    NotFound { suggestions: Vec<String> },
+}
+
+fn repo_display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    if a.is_empty() {
+        return b.len();
+    }
+    if b.is_empty() {
+        return a.len();
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
+}
+
+/// Match `query` against discovered repository names, ignoring case.
+/// Exact matches win over prefix matches; multiple matches return `Ambiguous`;
+/// no match returns `NotFound` with close name suggestions.
+pub fn resolve_repo_by_name(query: &str, repos: &[PathBuf]) -> Result<PathBuf, RepoMatchError> {
+    let q = query.trim().to_lowercase();
+    let mut exact: Vec<PathBuf> = Vec::new();
+    let mut prefix: Vec<PathBuf> = Vec::new();
+
+    for path in repos {
+        let name = repo_display_name(path).to_lowercase();
+        if name == q {
+            exact.push(path.clone());
+        } else if name.starts_with(&q) {
+            prefix.push(path.clone());
+        }
+    }
+
+    if !exact.is_empty() {
+        if exact.len() == 1 {
+            return Ok(exact.pop().expect("len checked"));
+        }
+        exact.sort();
+        return Err(RepoMatchError::Ambiguous(exact));
+    }
+    if !prefix.is_empty() {
+        if prefix.len() == 1 {
+            return Ok(prefix.pop().expect("len checked"));
+        }
+        prefix.sort();
+        return Err(RepoMatchError::Ambiguous(prefix));
+    }
+
+    let max_dist = (q.chars().count() / 3).max(2);
+    let mut candidates: Vec<(usize, String)> = Vec::new();
+    for path in repos {
+        let display = repo_display_name(path);
+        let lower = display.to_lowercase();
+        let dist = edit_distance(&q, &lower);
+        let contains = !q.is_empty() && (lower.contains(&q) || q.contains(&lower));
+        if dist <= max_dist || contains {
+            candidates.push((dist, display));
+        }
+    }
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    let mut suggestions = Vec::new();
+    for (_, name) in candidates {
+        if !suggestions.contains(&name) {
+            suggestions.push(name);
+            if suggestions.len() >= 5 {
+                break;
+            }
+        }
+    }
+    Err(RepoMatchError::NotFound { suggestions })
+}
+
 /// Discover repositories under each of `roots`.
 pub fn discover(roots: &[PathBuf], opts: &Options) -> Discovery {
     let mut out = Discovery::default();

@@ -158,12 +158,50 @@ pub(super) fn cmd_note(
             return 1;
         }
     };
-    let Some(repo_root) = discovery::find_repo_root(&env.cwd) else {
-        let _ = writeln!(
-            err,
-            "ares: current directory is not inside a git repository."
-        );
-        return 1;
+    let (repo_root, via_repo_flag) = if let Some(query) = &args.repo {
+        if cfg.scan.roots.is_empty() {
+            let _ = writeln!(
+                err,
+                "ares: no scan roots configured; add [scan] roots to look up repositories by --repo."
+            );
+            return 1;
+        }
+        let found = discovery::discover(&cfg.scan.roots, &cfg.scan_options());
+        match discovery::resolve_repo_by_name(query, &found.repos) {
+            Ok(path) => (path, true),
+            Err(discovery::RepoMatchError::Ambiguous(paths)) => {
+                let clean_q = crate::redact::clean_terminal(query, '?');
+                let _ = writeln!(err, "ares: '{clean_q}' matches multiple repositories:");
+                for p in paths {
+                    let clean_p = crate::redact::clean_terminal(&p.display().to_string(), '?');
+                    let _ = writeln!(err, "  {clean_p}");
+                }
+                return 1;
+            }
+            Err(discovery::RepoMatchError::NotFound { suggestions }) => {
+                let clean_q = crate::redact::clean_terminal(query, '?');
+                let _ = writeln!(err, "ares: no repository matching '{clean_q}'.");
+                if !suggestions.is_empty() {
+                    let clean_s: Vec<String> = suggestions
+                        .iter()
+                        .map(|s| crate::redact::clean_terminal(s, '?'))
+                        .collect();
+                    let _ = writeln!(err, "Did you mean: {}?", clean_s.join(", "));
+                }
+                return 1;
+            }
+        }
+    } else {
+        match discovery::find_repo_root(&env.cwd) {
+            Some(p) => (p, false),
+            None => {
+                let _ = writeln!(
+                    err,
+                    "ares: current directory is not inside a git repository."
+                );
+                return 1;
+            }
+        }
     };
     let repo_name = crate::redact::clean_terminal(
         &repo_root
@@ -236,23 +274,25 @@ pub(super) fn cmd_note(
             return 1;
         }
         let _ = writeln!(out, "Saved note for {repo_name}.");
-        if cfg.scan.roots.is_empty() {
-            let _ = writeln!(
-                err,
-                "ares: note saved, but no scan roots are configured so bare `ares` won't show it yet."
-            );
-        } else {
-            let target_key = crate::store::canonical_repo_key(&repo_root);
-            let found = discovery::discover(&cfg.scan.roots, &cfg.scan_options());
-            let visible = found
-                .repos
-                .iter()
-                .any(|p| crate::store::canonical_repo_key(p) == target_key);
-            if !visible {
+        if !via_repo_flag {
+            if cfg.scan.roots.is_empty() {
                 let _ = writeln!(
                     err,
-                    "ares: note saved, but bare `ares` won't show it (repository is outside configured scan roots or skipped by discovery)."
+                    "ares: note saved, but no scan roots are configured so bare `ares` won't show it yet."
                 );
+            } else {
+                let target_key = crate::store::canonical_repo_key(&repo_root);
+                let found = discovery::discover(&cfg.scan.roots, &cfg.scan_options());
+                let visible = found
+                    .repos
+                    .iter()
+                    .any(|p| crate::store::canonical_repo_key(p) == target_key);
+                if !visible {
+                    let _ = writeln!(
+                        err,
+                        "ares: note saved, but bare `ares` won't show it (repository is outside configured scan roots or skipped by discovery)."
+                    );
+                }
             }
         }
         return 0;

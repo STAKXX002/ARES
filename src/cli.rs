@@ -124,9 +124,11 @@ pub struct ReposArgs {
 /// Arguments of `ares note`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoteArgs {
+    /// Optional repository name (or unique prefix) from discovered scan roots.
+    pub repo: Option<String>,
     /// Note text to save, replacing any earlier note.
     pub text: Option<String>,
-    /// Remove the saved note for the current repository.
+    /// Remove the saved note for the selected repository.
     pub clear: bool,
 }
 
@@ -203,6 +205,7 @@ pub const COMMANDS: &[&str] = &[
 
 #[derive(Clone, Copy)]
 struct FlagSpec {
+    short: Option<char>,
     flag: &'static str,
     arg: Option<&'static str>,
     description: &'static str,
@@ -224,101 +227,116 @@ struct CommandSpec {
     subcommands: &'static [SubcommandSpec],
 }
 
-const F_DIRTY: FlagSpec = FlagSpec {
-    flag: "--dirty",
-    arg: None,
-    description: "Only list repositories with uncommitted changes (plus unreadable ones)",
-};
-const F_ROOT: FlagSpec = FlagSpec {
-    flag: "--root",
-    arg: Some("PATH"),
-    description: "Directory to scan instead of configured roots (repeatable)",
-};
-const F_INTERVAL: FlagSpec = FlagSpec {
-    flag: "--interval",
-    arg: Some("MINUTES"),
-    description: "Minutes between watch scan cycles (5 to 1440, default 30)",
-};
-const F_SINCE: FlagSpec = FlagSpec {
-    flag: "--since",
-    arg: Some("DAYS"),
-    description: "Compare the newest scan with the oldest scan within DAYS (1 to 3650)",
-};
-const F_DAYS_HISTORY: FlagSpec = FlagSpec {
-    flag: "--days",
-    arg: Some("N"),
-    description: "Look back N days (1 to 3650, default 30)",
-};
-const F_DAYS_STALE: FlagSpec = FlagSpec {
-    flag: "--days",
-    arg: Some("N"),
-    description: "Quiet threshold in days (1 to 3650, default 90)",
-};
-const F_ONLINE_GH: FlagSpec = FlagSpec {
-    flag: "--online",
-    arg: None,
-    description: "Query GitHub via your logged-in `gh` CLI",
-};
-const F_ALL: FlagSpec = FlagSpec {
-    flag: "--all",
-    arg: None,
-    description: "Include read notifications as well as unread ones",
-};
-const F_LIMIT_RECENT: FlagSpec = FlagSpec {
-    flag: "--limit",
-    arg: Some("N"),
-    description: "Maximum commits shown per repository (1 to 50, default 3)",
-};
-const F_MODEL: FlagSpec = FlagSpec {
-    flag: "--model",
+const fn flag(
+    flag: &'static str,
+    arg: Option<&'static str>,
+    description: &'static str,
+) -> FlagSpec {
+    FlagSpec {
+        short: None,
+        flag,
+        arg,
+        description,
+    }
+}
+
+const F_DIRTY: FlagSpec = flag(
+    "--dirty",
+    None,
+    "Only list repositories with uncommitted changes (plus unreadable ones)",
+);
+const F_ROOT: FlagSpec = flag(
+    "--root",
+    Some("PATH"),
+    "Directory to scan instead of configured roots (repeatable)",
+);
+const F_INTERVAL: FlagSpec = flag(
+    "--interval",
+    Some("MINUTES"),
+    "Minutes between watch scan cycles (5 to 1440, default 30)",
+);
+const F_SINCE: FlagSpec = flag(
+    "--since",
+    Some("DAYS"),
+    "Compare the newest scan with the oldest scan within DAYS (1 to 3650)",
+);
+const F_DAYS_HISTORY: FlagSpec = flag(
+    "--days",
+    Some("N"),
+    "Look back N days (1 to 3650, default 30)",
+);
+const F_DAYS_STALE: FlagSpec = flag(
+    "--days",
+    Some("N"),
+    "Quiet threshold in days (1 to 3650, default 90)",
+);
+const F_ONLINE_GH: FlagSpec = flag("--online", None, "Query GitHub via your logged-in `gh` CLI");
+const F_ALL: FlagSpec = flag(
+    "--all",
+    None,
+    "Include read notifications as well as unread ones",
+);
+const F_LIMIT_RECENT: FlagSpec = flag(
+    "--limit",
+    Some("N"),
+    "Maximum commits shown per repository (1 to 50, default 3)",
+);
+const F_MODEL: FlagSpec = flag(
+    "--model",
+    Some("NAME"),
+    "Ollama model to use instead of [ai] model in config",
+);
+const F_DRY_RUN: FlagSpec = flag(
+    "--dry-run",
+    None,
+    "Print the exact model payload and send nothing",
+);
+const F_ALIAS: FlagSpec = flag(
+    "--alias",
+    None,
+    "Replace repository names with R1, R2, ... in the payload",
+);
+const F_EXPLAIN: FlagSpec = flag(
+    "--explain",
+    None,
+    "Ask local Ollama to word the ranked attention list (skipped by default)",
+);
+const F_SHOW_REJECTED: FlagSpec = flag(
+    "--show-rejected",
+    None,
+    "Also print statements rejected by fact verification",
+);
+const F_REPO: FlagSpec = FlagSpec {
+    short: Some('r'),
+    flag: "--repo",
     arg: Some("NAME"),
-    description: "Ollama model to use instead of [ai] model in config",
+    description: "Select a discovered repository by name or unique prefix (case-insensitive)",
 };
-const F_DRY_RUN: FlagSpec = FlagSpec {
-    flag: "--dry-run",
-    arg: None,
-    description: "Print the exact model payload and send nothing",
-};
-const F_ALIAS: FlagSpec = FlagSpec {
-    flag: "--alias",
-    arg: None,
-    description: "Replace repository names with R1, R2, ... in the payload",
-};
-const F_EXPLAIN: FlagSpec = FlagSpec {
-    flag: "--explain",
-    arg: None,
-    description: "Ask local Ollama to word the ranked attention list (skipped by default)",
-};
-const F_SHOW_REJECTED: FlagSpec = FlagSpec {
-    flag: "--show-rejected",
-    arg: None,
-    description: "Also print statements rejected by fact verification",
-};
-const F_CLEAR: FlagSpec = FlagSpec {
-    flag: "--clear",
-    arg: None,
-    description: "Remove the saved note for the current repository",
-};
-const F_EXT: FlagSpec = FlagSpec {
-    flag: "--ext",
-    arg: Some("EXT"),
-    description: "Filter search results to file extension EXT",
-};
-const F_LIMIT_SEARCH: FlagSpec = FlagSpec {
-    flag: "--limit",
-    arg: Some("N"),
-    description: "Maximum search hits returned (1 to 1000, default 50)",
-};
-const F_MIN_SIZE: FlagSpec = FlagSpec {
-    flag: "--min-size",
-    arg: Some("N"),
-    description: "Minimum file size in bytes for duplicate checks (default 1)",
-};
-const F_YES: FlagSpec = FlagSpec {
-    flag: "--yes",
-    arg: None,
-    description: "Confirm writing or removing the systemd user unit file",
-};
+const F_CLEAR: FlagSpec = flag(
+    "--clear",
+    None,
+    "Remove the saved note for the selected repository",
+);
+const F_EXT: FlagSpec = flag(
+    "--ext",
+    Some("EXT"),
+    "Filter search results to file extension EXT",
+);
+const F_LIMIT_SEARCH: FlagSpec = flag(
+    "--limit",
+    Some("N"),
+    "Maximum search hits returned (1 to 1000, default 50)",
+);
+const F_MIN_SIZE: FlagSpec = flag(
+    "--min-size",
+    Some("N"),
+    "Minimum file size in bytes for duplicate checks (default 1)",
+);
+const F_YES: FlagSpec = flag(
+    "--yes",
+    None,
+    "Confirm writing or removing the systemd user unit file",
+);
 
 const FILES_SUBCOMMANDS: &[SubcommandSpec] = &[
     SubcommandSpec {
@@ -449,9 +467,9 @@ const SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "note",
-        synopsis: "[TEXT | --clear]",
-        summary: "Show, save, or clear a next-step note for the repository containing the current directory (stored in ares's database, never in the repo or sent to AI/GitHub)",
-        flags: &[F_CLEAR],
+        synopsis: "[-r|--repo NAME] [TEXT | --clear]",
+        summary: "Show, save, or clear a next-step note for the current repository or one matched by --repo NAME (case-insensitive, unique prefix). Stored in ares's database, never in the repo or sent to AI/GitHub",
+        flags: &[F_REPO, F_CLEAR],
         subcommands: &[],
     },
     CommandSpec {
@@ -646,9 +664,21 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
 
 fn parse_note(args: &[String]) -> Result<NoteArgs, CliError> {
     let mut out = NoteArgs::default();
-    for a in args {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
         if a == "--clear" {
             out.clear = true;
+        } else if let Some(v) =
+            take_value(a, "--repo", args, &mut i)?.or(take_value(a, "-r", args, &mut i)?)
+        {
+            if v.trim().is_empty() {
+                return Err(cli_err("--repo needs a non-empty name"));
+            }
+            if out.repo.is_some() {
+                return Err(cli_err("--repo may only be given once"));
+            }
+            out.repo = Some(v);
         } else if a.starts_with('-') && a.len() > 1 {
             return Err(cli_err(format!("unknown option '{a}' for 'note'")));
         } else if out.text.is_some() {
@@ -656,8 +686,9 @@ fn parse_note(args: &[String]) -> Result<NoteArgs, CliError> {
                 "note takes a single text argument; put it in quotes",
             ));
         } else {
-            out.text = Some(a.clone());
+            out.text = Some(a.to_string());
         }
+        i += 1;
     }
     if out.clear && out.text.is_some() {
         return Err(cli_err("--clear cannot be combined with note text"));
@@ -1054,7 +1085,14 @@ pub fn completions(shell: Shell) -> String {
 }
 
 fn join_flags(flags: &[FlagSpec]) -> String {
-    flags.iter().map(|f| f.flag).collect::<Vec<_>>().join(" ")
+    let mut out = Vec::new();
+    for f in flags {
+        if let Some(s) = f.short {
+            out.push(format!("-{s}"));
+        }
+        out.push(f.flag.to_string());
+    }
+    out.join(" ")
 }
 
 fn render_bash_completions(top_commands: &str, global_flags: &str, voices: &str) -> String {
@@ -1184,16 +1222,24 @@ fn render_zsh_completions(voices: &str) -> String {
                 spec.name
             ));
             for f in spec.flags {
-                let arg_part = match f.arg {
-                    Some("PATH") => ":path:_files -/",
-                    Some(a) => return_arg_placeholder(a),
-                    None => "",
+                let arg_part = match (f.flag, f.arg) {
+                    (_, Some("PATH")) => ":path:_files -/",
+                    ("--repo", Some(_)) => ":repo: ",
+                    (_, Some(a)) => return_arg_placeholder(a),
+                    (_, None) => "",
                 };
                 let desc = f.description.replace('\'', "'\\''");
-                sub_cases.push_str(&format!(
-                    "                '{}[{}]{}' \\\n",
-                    f.flag, desc, arg_part
-                ));
+                if let Some(s) = f.short {
+                    sub_cases.push_str(&format!(
+                        "                '(-{s} {})'{{-{s},{}}}'[{desc}]{arg_part}' \\\n",
+                        f.flag, f.flag
+                    ));
+                } else {
+                    sub_cases.push_str(&format!(
+                        "                '{}[{}]{}' \\\n",
+                        f.flag, desc, arg_part
+                    ));
+                }
             }
             sub_cases.push_str("            ;;\n");
         }
@@ -1290,8 +1336,9 @@ complete -c ares -s V -l version -d 'Show the version'\n\n",
                 Some(_) => " -r",
                 None => "",
             };
+            let short_opt = f.short.map(|s| format!(" -s {s}")).unwrap_or_default();
             out.push_str(&format!(
-                "complete -c ares -n '__fish_seen_subcommand_from {}' -l {lname}{req} -d '{fdesc}'\n",
+                "complete -c ares -n '__fish_seen_subcommand_from {}'{short_opt} -l {lname}{req} -d '{fdesc}'\n",
                 spec.name
             ));
         }
@@ -1342,7 +1389,10 @@ Show the version and exit.\n\
         out.push_str(&format!(".TP\n.B ares {synopsis}\n{summary}\n"));
         for f in spec.flags {
             let arg = f.arg.map(|a| format!(" {a}")).unwrap_or_default();
-            let flag = f.flag.replace("--", "\\-\\-");
+            let flag = match f.short {
+                Some(s) => format!("\\-{s}, {}", f.flag.replace("--", "\\-\\-")),
+                None => f.flag.replace("--", "\\-\\-"),
+            };
             out.push_str(&format!(
                 ".RS\n.TP\n.B {flag}{arg}\n{}\n.RE\n",
                 f.description.replace("--", "\\-\\-")
