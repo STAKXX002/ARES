@@ -1,4 +1,4 @@
-use crate::discovery::{discover, resolve_repo_by_name, Options, RepoMatchError};
+use crate::discovery::{discover, resolve_repo_by_name, unique_selector, Options, RepoMatchError};
 use crate::tests::util::TempDir;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -238,4 +238,59 @@ fn resolve_repo_suggests_close_names_on_no_match() {
         }
         other => panic!("expected NotFound, got {other:?}"),
     }
+}
+
+#[test]
+fn resolve_repo_matches_full_and_trailing_paths_including_top_level() {
+    let t = TempDir::new();
+    let root = t.path().join("code");
+    let top = root.join("webshop");
+    let nested = root.join("archive/webshop");
+    mk_repo(&top);
+    mk_repo(&nested);
+    let repos = vec![nested.clone(), top.clone()];
+
+    // Case-insensitive trailing path.
+    assert_eq!(
+        resolve_repo_by_name("ARCHIVE/WEBSHOP", &repos, t.path()),
+        Ok(nested.clone())
+    );
+    // Top-level repo selected via parent/name.
+    assert_eq!(
+        resolve_repo_by_name("code/webshop", &repos, t.path()),
+        Ok(top.clone())
+    );
+    // Absolute path with trailing slash.
+    assert_eq!(
+        resolve_repo_by_name(&format!("{}/", nested.display()), &repos, t.path()),
+        Ok(nested.clone())
+    );
+    // Relative path resolved against cwd.
+    assert_eq!(resolve_repo_by_name("./webshop", &repos, &root), Ok(top));
+}
+
+#[test]
+fn unique_selector_respects_cwd_and_selects_top_level_repo() {
+    let t = TempDir::new();
+    let roots_code = t.path().join("roots/code");
+    let top = roots_code.join("webshop");
+    let nested = roots_code.join("archive/webshop");
+    mk_repo(&top);
+    mk_repo(&nested);
+
+    // Also place a colliding relative path `code/webshop` under cwd pointing to `nested` via symlink.
+    let cwd = t.path().join("work");
+    fs::create_dir_all(cwd.join("code")).unwrap();
+    symlink(&nested, cwd.join("code/webshop")).unwrap();
+
+    let repos = vec![nested.clone(), top.clone()];
+    let sel_top = unique_selector(&top, &repos, &cwd);
+    assert_ne!(
+        sel_top, "code/webshop",
+        "must avoid relative path collision in cwd"
+    );
+    assert_eq!(resolve_repo_by_name(&sel_top, &repos, &cwd), Ok(top));
+
+    let sel_nested = unique_selector(&nested, &repos, &cwd);
+    assert_eq!(resolve_repo_by_name(&sel_nested, &repos, &cwd), Ok(nested));
 }

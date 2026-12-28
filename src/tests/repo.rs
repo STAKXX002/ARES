@@ -561,3 +561,66 @@ fn par_map_progress_preserves_order_and_reports_every_completion() {
     done_vals.sort_unstable();
     assert_eq!(done_vals, (1..=12).collect::<Vec<_>>());
 }
+
+#[test]
+fn latest_changed_mtime_skips_symlinks_deleted_traversal_and_caps_files() {
+    use crate::git::status::{Entry, EntryKind, FileState, Status};
+    use crate::repo::latest_changed_mtime;
+
+    let t = TempDir::new();
+    let repo_dir = t.path().join("webshop");
+    let outside = t.path().join("outside.txt");
+    fs::create_dir_all(repo_dir.join("newdir")).unwrap();
+
+    let set_time = |p: &Path, secs: u64| {
+        let f = fs::File::open(p).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
+    };
+
+    fs::write(&outside, "outside\n").unwrap();
+    set_time(&outside, 5_000_000);
+
+    let normal = repo_dir.join("a.txt");
+    fs::write(&normal, "ok\n").unwrap();
+    set_time(&normal, 1_000_000);
+
+    let second = repo_dir.join("b.txt");
+    fs::write(&second, "newer\n").unwrap();
+    set_time(&second, 2_000_000);
+
+    let link = repo_dir.join("link.txt");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+    let entry = |path: &str| Entry {
+        kind: EntryKind::Ordinary,
+        index: FileState::Unmodified,
+        worktree: FileState::Modified,
+        path: path.to_string(),
+        orig_path: None,
+    };
+
+    let status = Status {
+        entries: vec![
+            entry("deleted.txt"),
+            entry("../outside.txt"),
+            entry(&outside.to_string_lossy()),
+            entry("link.txt"),
+            entry("a.txt"),
+            entry("b.txt"),
+        ],
+        untracked: vec!["newdir/".to_string()],
+        ..Status::default()
+    };
+
+    // With cap = 6, `b.txt` (2_000_000) wins; symlink, deleted, `..`, and absolute are skipped.
+    assert_eq!(latest_changed_mtime(&repo_dir, &status, 6), Some(2_000_000));
+    // With cap = 5, `b.txt` is past the cap so `a.txt` (1_000_000) wins.
+    assert_eq!(latest_changed_mtime(&repo_dir, &status, 5), Some(1_000_000));
+    // Deleted-only returns None.
+    let del_only = Status {
+        entries: vec![entry("deleted.txt")],
+        ..Status::default()
+    };
+    assert_eq!(latest_changed_mtime(&repo_dir, &del_only, 10), None);
+}

@@ -3093,3 +3093,57 @@ fn note_repo_flag_leaves_v2_database_unchanged_on_show_and_clear() {
     assert!(out.contains("No note saved for webshop."), "{out}");
     assert_eq!(fs::read(s.db()).unwrap(), before);
 }
+
+#[test]
+fn note_repo_ambiguity_prints_executable_try_commands_with_text_and_clear() {
+    let s = Sandbox::new();
+    let top = s.repo("webshop");
+    let nested_dir = s.code().join("archive/webshop");
+    fs::create_dir_all(&nested_dir).unwrap();
+    git(&nested_dir, &["init", "-q", "-b", "main"]);
+
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    let mut env = s.env();
+    env.cwd = s.root.path().to_path_buf();
+
+    // Save with note text containing space and apostrophe -> try commands keep quoted text.
+    let (c, _, err) = go(&["note", "--repo", "webshop", "it's ready"], &env);
+    assert_eq!(c, 1);
+    assert!(
+        err.contains("try: ares note --repo code/webshop 'it'\\''s ready'"),
+        "{err}"
+    );
+    assert!(
+        err.contains("try: ares note --repo archive/webshop 'it'\\''s ready'"),
+        "{err}"
+    );
+    assert!(!s.db().exists());
+
+    // Clear -> try commands preserve --clear.
+    let (c, _, err) = go(&["note", "--repo", "webshop", "--clear"], &env);
+    assert_eq!(c, 1);
+    assert!(
+        err.contains("try: ares note --repo code/webshop --clear"),
+        "{err}"
+    );
+    assert!(
+        err.contains("try: ares note --repo archive/webshop --clear"),
+        "{err}"
+    );
+
+    // Execute both selectors and verify each targets the exact right repo.
+    let (c, _, err) = go(&["note", "--repo", "code/webshop", "top note"], &env);
+    assert_eq!(c, 0, "{err}");
+    let (c, _, err) = go(&["note", "--repo", "archive/webshop", "nested note"], &env);
+    assert_eq!(c, 0, "{err}");
+
+    let mut env_top = s.env();
+    env_top.cwd = top;
+    let (_, out_top, _) = go(&["note"], &env_top);
+    assert_eq!(out_top.trim(), "top note");
+
+    let mut env_nested = s.env();
+    env_nested.cwd = nested_dir;
+    let (_, out_nested, _) = go(&["note"], &env_nested);
+    assert_eq!(out_nested.trim(), "nested note");
+}

@@ -1508,3 +1508,105 @@ fn today_sanitizes_and_wraps_notes_within_80_cols_before_colour() {
     );
     assert!(!no_color.contains("\x1b["), "{no_color:?}");
 }
+
+#[test]
+fn today_pick_up_ranks_by_latest_note_file_or_commit_and_clamps_future_mtime() {
+    let now = 10_000_000u64;
+    let rn = |text: &str, updated_at: u64| crate::store::RepoNote {
+        text: text.to_string(),
+        updated_at,
+    };
+
+    // 1. Clean repo with newest note beats older edited file and older commit.
+    let reports = vec![
+        rep("webshop", Ok(st_full("main", 0, 0, 0, 0, Some(0), Some(0)))),
+        rep(
+            "blog-engine",
+            Ok(st_full("main", 0, 1, 0, 0, Some(0), Some(0))),
+        ),
+        rep(
+            "chess-bot",
+            Ok(st_full("main", 0, 0, 0, 0, Some(1), Some(0))),
+        ),
+    ];
+    let attn = crate::attention::build(&reports, None, None);
+    let mut notes = std::collections::HashMap::new();
+    notes.insert(PathBuf::from("/r/webshop"), rn("tag release", now - 300));
+    let out_note = crate::render::today_styled(
+        &reports,
+        &[None, Some(now - 900), None],
+        &[
+            Ok(Some(now - 86_400)),
+            Ok(Some(now - 7200)),
+            Ok(Some(now - 600)),
+        ],
+        &attn,
+        &notes,
+        &[],
+        now,
+        crate::style::Style::plain(),
+    );
+    assert!(
+        out_note.contains("Pick up\n  webshop  main  noted 5 minutes ago  (clean)"),
+        "{out_note}"
+    );
+    assert!(out_note.contains("note: tag release"), "{out_note}");
+
+    // 2. Edited file beats older note and commit.
+    let out_file = crate::render::today_styled(
+        &reports,
+        &[None, Some(now - 180), None],
+        &[
+            Ok(Some(now - 86_400)),
+            Ok(Some(now - 7200)),
+            Ok(Some(now - 600)),
+        ],
+        &attn,
+        &notes,
+        &[],
+        now,
+        crate::style::Style::plain(),
+    );
+    assert!(
+        out_file.contains("Pick up\n  blog-engine  main  edited 3 minutes ago"),
+        "{out_file}"
+    );
+
+    // 3. Future file mtime is clamped to `now`, so it never beats a note saved at `now`
+    // and never displays a future timestamp.
+    let mut notes_now = std::collections::HashMap::new();
+    notes_now.insert(PathBuf::from("/r/webshop"), rn("review now", now));
+    let out_future = crate::render::today_styled(
+        &reports,
+        &[None, Some(now + 86_400 * 365), None],
+        &[
+            Ok(Some(now - 86_400)),
+            Ok(Some(now - 7200)),
+            Ok(Some(now - 600)),
+        ],
+        &attn,
+        &notes_now,
+        &[],
+        now,
+        crate::style::Style::plain(),
+    );
+    assert!(
+        out_future.contains("Pick up\n  webshop  main  noted just now"),
+        "{out_future}"
+    );
+    // And when the future-mtime repo is the only activity, it shows `edited just now`.
+    let out_future_only = crate::render::today_styled(
+        &reports[1..2],
+        &[Some(now + 86_400 * 365)],
+        &[Ok(Some(now - 7200))],
+        &crate::attention::build(&reports[1..2], None, None),
+        &std::collections::HashMap::new(),
+        &[],
+        now,
+        crate::style::Style::plain(),
+    );
+    assert!(
+        out_future_only.contains("edited just now"),
+        "{out_future_only}"
+    );
+}
