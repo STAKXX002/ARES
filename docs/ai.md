@@ -27,9 +27,11 @@ repository names (aliased as `R1`, `R2`, ... with `--alias`) to local
 
 `repo` is ignored unless `action` is `repo_status`. Invalid or truncated
 output becomes `unsupported`. Every answer begins with one `Read as:` line
-and is computed and printed by code. Pass `--explain` to also ask Ollama to
-word the note-free measured facts; nothing leaves your computer. Notes are
-never sent to the model.
+showing how the question was understood, and is computed and printed by code.
+Note that small models can confuse "least" with "most" uncommitted changes, so
+check the `Read as:` line before relying on a ranking. Pass `--explain` to
+also ask Ollama to word the note-free measured facts; nothing leaves your
+computer. Notes are never sent to the model.
 
 One-time setup:
 

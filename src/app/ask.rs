@@ -105,8 +105,12 @@ pub(super) fn cmd_ask(
                 }
             }
             // If the question contains the exact name of one discovered repo
-            // and the model did not say unsupported, treat it as repo_status.
-            if !matches!(parsed, Intent::Unsupported) {
+            // and the model did not say unsupported (and is not a comparison
+            // using "than"), treat it as repo_status.
+            let is_comparison = question
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|w| w.eq_ignore_ascii_case("than"));
+            if !matches!(parsed, Intent::Unsupported) && !is_comparison {
                 if let Some(name) = intent::find_exact_repo_mention(question, &repo_names) {
                     parsed = Intent::RepoStatus { name };
                 }

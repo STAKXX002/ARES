@@ -3726,4 +3726,23 @@ fn exact_repo_mention_overrides_supported_intent_but_keeps_unsupported() {
     let (c, out, err) = go(&["ask", "should i rewrite webshop in go?"], &s.env());
     assert_eq!(c, 0, "{err}");
     assert!(out.starts_with("Read as: unsupported question\n"), "{out}");
+
+    // Comparison containing "than" and a repo name -> do not override ranking.
+    let srv3 = FakeHttp::serve(vec![generate(
+        r#"{"action":"most_commits","repo":"webshop"}"#,
+    )]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv3.addr.port()
+    ));
+    let (c, out, err) = go(
+        &["ask", "does anything have more commits than webshop?"],
+        &s.env(),
+    );
+    assert_eq!(c, 0, "{err}");
+    assert!(
+        out.starts_with("Read as: rank by commits (highest first)\n"),
+        "{out}"
+    );
 }
