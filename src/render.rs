@@ -1773,17 +1773,17 @@ pub fn rank_report(
             RankMetric::Commits => " on local branches",
             _ => "",
         };
-        let verb = match (metric, direction) {
-            (RankMetric::LastCommit, RankDirection::Highest) => "is most recent",
-            (RankMetric::LastCommit, RankDirection::Lowest) => "is oldest",
-            (_, RankDirection::Highest) => "is highest",
-            (_, RankDirection::Lowest) => "is lowest",
+        let (single_verb, tie_label) = match (metric, direction) {
+            (RankMetric::LastCommit, RankDirection::Highest) => ("is most recent", "most recent"),
+            (RankMetric::LastCommit, RankDirection::Lowest) => ("is oldest", "oldest"),
+            (_, RankDirection::Highest) => ("is highest", "highest"),
+            (_, RankDirection::Lowest) => ("is lowest", "lowest"),
         };
         if tied.len() == 1 {
-            out.push(format!("{} {verb} with {val_text}{scope}.", tied[0]));
+            out.push(format!("{} {single_verb} with {val_text}{scope}.", tied[0]));
         } else {
             out.push(format!(
-                "{} tie for {verb} with {val_text}{scope}.",
+                "{} tie for {tie_label} with {val_text}{scope}.",
                 list_names(&tied)
             ));
         }

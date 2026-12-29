@@ -657,3 +657,10 @@ fn the_tail_skips_what_was_shown_live_and_keeps_the_rest() {
     let skip_all = render_tail(&shown, 5, &rejected, &f, false, "m");
     assert!(skip_all.starts_with("- Worth a look soon."));
 }
+
+#[test]
+fn cannot_answer_reply_returns_cannot_answer_outcome() {
+    let reply =
+        r#"{"statements":[{"cites":[],"text":"The measured facts do not answer this question."}]}"#;
+    assert_eq!(judge(reply, &facts(), false, false), Outcome::CannotAnswer);
+}

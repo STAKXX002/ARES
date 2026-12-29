@@ -750,3 +750,25 @@ fn park_and_unpark_parse_cwd_and_repo_flags_and_appear_in_docs() {
         assert!(c.contains("park") && c.contains("unpark"), "{sh:?}: {c}");
     }
 }
+
+#[test]
+fn ask_parses_repo_flag_long_short_and_rejects_invalid() {
+    assert_eq!(
+        cmd("ask --repo webshop"),
+        Command::Ask(AskArgs {
+            repo: Some("webshop".into()),
+            ..AskArgs::default()
+        })
+    );
+    assert_eq!(
+        cmd("ask -r=blog-engine"),
+        Command::Ask(AskArgs {
+            repo: Some("blog-engine".into()),
+            ..AskArgs::default()
+        })
+    );
+    assert!(err("ask --repo").contains("needs a value"));
+    assert!(err("ask -r").contains("needs a value"));
+    assert!(err("ask --repo=").contains("non-empty"));
+    assert!(err("ask -r a --repo b").contains("only be given once"));
+}

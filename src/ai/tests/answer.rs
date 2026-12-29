@@ -639,3 +639,83 @@ fn rejects_calling_a_parked_repo_neglected_or_stale_and_verifies_parked_claims()
         Verdict::Rejected(_)
     ));
 }
+
+#[test]
+fn rejects_ungrounded_comparisons_and_superlatives_including_maximum_commits() {
+    let f = crate::facts::Facts {
+        names: vec!["webshop".into(), "blog-engine".into()],
+        facts: vec![
+            crate::facts::Fact {
+                id: 1,
+                kind: crate::facts::Kind::CommitCount,
+                subject: Some(0),
+                predicate: "has 42 commits on local branches.".into(),
+            },
+            crate::facts::Fact {
+                id: 2,
+                kind: crate::facts::Kind::Uncommitted,
+                subject: Some(1),
+                predicate: "has 3 files uncommitted (0 staged, 3 unstaged, 0 untracked).".into(),
+            },
+            crate::facts::Fact {
+                id: 3,
+                kind: crate::facts::Kind::FailingCi,
+                subject: Some(0),
+                predicate: "latest CI run on the default branch is failing.".into(),
+            },
+        ],
+        omitted: 0,
+    };
+
+    let check_one = |text: &str, cites: &[&str]| {
+        let s = Statement {
+            text: text.into(),
+            cites: cites.iter().map(|c| c.to_string()).collect(),
+        };
+        check(&[s], &f, false)[0].verdict.clone()
+    };
+
+    for (text, cites, want) in [
+        (
+            "webshop has the maximum commits (42).",
+            &["F1"][..],
+            "maximum",
+        ),
+        ("webshop has the most commits (42).", &["F1"][..], "most"),
+        (
+            "blog-engine has the fewest uncommitted files.",
+            &["F2"][..],
+            "fewest",
+        ),
+        ("webshop is the largest repository.", &["F1"][..], "largest"),
+        ("webshop is the oldest repository.", &["F1"][..], "oldest"),
+        (
+            "webshop has the highest count (42).",
+            &["F1"][..],
+            "highest",
+        ),
+        (
+            "webshop has more than 42 commits.",
+            &["F1"][..],
+            "more than",
+        ),
+        (
+            "blog-engine is older than 3 days.",
+            &["F2"][..],
+            "older than",
+        ),
+    ] {
+        let v = check_one(text, cites);
+        let reason = rejected(&v);
+        assert!(
+            reason.contains(want),
+            "expected rejection mentioning {want:?} for {text:?}, got {v:?}"
+        );
+    }
+
+    // Allowed when the cited fact literally states the term.
+    assert_eq!(
+        check_one("webshop latest CI run is failing.", &["F3"]),
+        Verdict::Verified
+    );
+}

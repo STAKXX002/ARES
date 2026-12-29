@@ -3478,3 +3478,229 @@ fn instant_neglected_explain_rejects_model_calling_parked_repo_neglected() {
     );
     assert_eq!(srv.requests().len(), 1);
 }
+
+#[test]
+fn ask_repo_flag_prints_full_status_without_model_and_keeps_note_out_of_payload() {
+    let s = Sandbox::new();
+    let web = s.repo("webshop");
+    let origin = TempDir::new();
+    git(origin.path(), &["init", "-q", "--bare", "-b", "main"]);
+    git(
+        &web,
+        &["remote", "add", "origin", &origin.path().to_string_lossy()],
+    );
+    let now = s.env().now_secs;
+    commit_at(&web, "base", now - 3 * 86_400);
+    git(&web, &["push", "-q", "-u", "origin", "main"]);
+    commit_at(&web, "local", now - 86_400);
+    fs::write(web.join("wip.txt"), "dirty\n").unwrap();
+
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    assert_eq!(go(&["park", "--repo", "webshop"], &s.env()).0, 0);
+    assert_eq!(
+        go(
+            &["note", "--repo", "webshop", "SECRET_PRIVATE_NOTE"],
+            &s.env()
+        )
+        .0,
+        0
+    );
+
+    // No model configured; `--repo` runs purely from code.
+    let (c, out, err) = go(&["ask", "--repo", "webshop"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.starts_with("Read as: status of webshop\n"), "{out}");
+    assert!(out.contains("webshop (parked)"), "{out}");
+    assert!(out.contains("branch:      main"), "{out}");
+    assert!(out.contains("uncommitted: * 1 changed"), "{out}");
+    assert!(out.contains("unpushed:    ^ 1 ahead"), "{out}");
+    assert!(out.contains("behind:      0"), "{out}");
+    assert!(out.contains("commits:     3 on local branches"), "{out}");
+    assert!(
+        out.contains("parked:      yes (deliberately on hold)"),
+        "{out}"
+    );
+    assert!(out.contains("note:        SECRET_PRIVATE_NOTE"), "{out}");
+    assert!(!err.contains("asking "), "{err}");
+
+    // Dry-run payload never contains note text.
+    let (c, dry, err) = go(&["ask", "--repo", "webshop", "--dry-run"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(!dry.contains("SECRET_PRIVATE_NOTE"), "{dry}");
+    assert!(dry.contains("has 3 commits on local branches."), "{dry}");
+    assert!(dry.contains("is parked (deliberately on hold)."), "{dry}");
+}
+
+#[test]
+fn ask_repo_ambiguity_prints_executable_try_commands_without_model() {
+    let s = Sandbox::new();
+    let _top = s.repo("webshop");
+    let nested = s.code().join("archive/webshop");
+    fs::create_dir_all(&nested).unwrap();
+    git(&nested, &["init", "-q", "-b", "main"]);
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    let mut env = s.env();
+    env.cwd = s.root.path().to_path_buf();
+
+    let (c, _, err) = go(&["ask", "--repo", "webshop"], &env);
+    assert_eq!(c, 1);
+    assert!(err.contains("try: ares ask --repo code/webshop"), "{err}");
+    assert!(
+        err.contains("try: ares ask --repo archive/webshop"),
+        "{err}"
+    );
+
+    let (c, out, err) = go(&["ask", "--repo", "archive/webshop"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Read as: status of webshop"), "{out}");
+}
+
+#[test]
+fn routed_repo_status_and_alias_keep_notes_and_real_names_local() {
+    let s = Sandbox::new();
+    let web = s.repo("webshop");
+    commit_at(&web, "init", s.env().now_secs - 3600);
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    assert_eq!(
+        go(&["note", "--repo", "webshop", "LOCAL_ONLY_NOTE"], &s.env()).0,
+        0
+    );
+
+    let srv = FakeHttp::serve(vec![generate(
+        r#"{"intent":"repo_status","repo":"R1","metric":null,"direction":null,"confident":true}"#,
+    )]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv.addr.port()
+    ));
+
+    let (c, out, err) = go(&["ask", "how is webshop doing?", "--alias"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.starts_with("Read as: status of webshop\n"), "{out}");
+    assert!(out.contains("LOCAL_ONLY_NOTE"), "{out}");
+
+    let prompt = request_body(&srv, 0)["prompt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(!prompt.contains("webshop"), "{prompt}");
+    assert!(!prompt.contains("LOCAL_ONLY_NOTE"), "{prompt}");
+    assert!(request_body(&srv, 0)["format"]["properties"]["intent"].is_object());
+}
+
+#[test]
+fn routed_rank_commits_excludes_other_accounts_handles_ties_and_unreadable() {
+    let s = Sandbox::new();
+    let now = s.env().now_secs;
+
+    let a = s.repo("webshop");
+    commit_at(&a, "c1", now - 200);
+    commit_at(&a, "c2", now - 100);
+
+    let b = s.repo("blog-engine");
+    commit_at(&b, "c1", now - 300);
+    commit_at(&b, "c2", now - 150);
+
+    let clone = s.repo("weather-cli");
+    for i in 1..=5 {
+        commit_at(&clone, &format!("c{i}"), now - i * 10);
+    }
+    git(
+        &clone,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/someone-else/weather-cli.git",
+        ],
+    );
+
+    let srv = FakeHttp::serve(vec![generate(
+        r#"{"intent":"rank","repo":null,"metric":"commits","direction":"highest","confident":true}"#,
+    )]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[github]\naccounts = [\"me\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv.addr.port()
+    ));
+
+    let (c, out, err) = go(&["ask", "most active commit repo?"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(
+        out.starts_with("Read as: rank by commits (highest first)\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("blog-engine, webshop tie for highest with 3 commits on local branches."),
+        "{out}"
+    );
+    assert!(
+        out.contains("1 clone from other accounts excluded"),
+        "{out}"
+    );
+    assert!(!out.contains("weather-cli"), "{out}");
+    assert_eq!(srv.requests().len(), 1);
+}
+
+#[test]
+fn routed_invalid_unsure_and_unknown_repo_become_unsupported() {
+    let s = Sandbox::new();
+    let _web = s.repo("webshop");
+
+    for reply in [
+        "not valid json at all",
+        r#"{"intent":"attention","repo":null,"metric":null,"direction":null,"confident":false}"#,
+        r#"{"intent":"repo_status","repo":"missing-repo","metric":null,"direction":null,"confident":true}"#,
+    ] {
+        let srv = FakeHttp::serve(vec![generate(reply)]);
+        s.write_config(&format!(
+            "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+            s.code().display(),
+            srv.addr.port()
+        ));
+        let (c, out, err) = go(&["ask", "random question"], &s.env());
+        assert_eq!(c, 0, "{err}");
+        assert!(out.starts_with("Read as: unsupported question\n"), "{out}");
+    }
+}
+
+#[test]
+fn routed_rank_explain_rejects_made_up_maximum_commits_claim() {
+    let s = Sandbox::new();
+    let now = s.env().now_secs;
+    let a = s.repo("webshop");
+    commit_at(&a, "c1", now - 200);
+    commit_at(&a, "c2", now - 100);
+    let b = s.repo("blog-engine");
+    commit_at(&b, "c1", now - 300);
+
+    let srv = FakeHttp::serve(vec![
+        generate(
+            r#"{"intent":"rank","repo":null,"metric":"commits","direction":"highest","confident":true}"#,
+        ),
+        generate(&reply_json(&[(
+            "webshop has the maximum commits (3).",
+            &["F1"],
+        )])),
+    ]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv.addr.port()
+    ));
+
+    let (c, out, err) = go(&["ask", "rank commits", "--explain"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(
+        out.starts_with("Read as: rank by commits (highest first)\n"),
+        "{out}"
+    );
+    assert!(out.contains("webshop is highest with 3 commits"), "{out}");
+    assert!(!out.contains("maximum commits"), "{out}");
+    assert!(
+        err.contains("used comparison or superlative \"maximum\""),
+        "{err}"
+    );
+    assert_eq!(srv.requests().len(), 2);
+}

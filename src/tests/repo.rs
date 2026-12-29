@@ -624,3 +624,28 @@ fn latest_changed_mtime_skips_symlinks_deleted_traversal_and_caps_files() {
     };
     assert_eq!(latest_changed_mtime(&repo_dir, &del_only, 10), None);
 }
+
+#[test]
+fn commit_count_handles_unborn_single_and_multi_branch_repos() {
+    let t = TempDir::new();
+    let d = t.path().join("webshop");
+    fs::create_dir_all(&d).unwrap();
+    git(&d, &["init", "-q", "-b", "main"]);
+    assert_eq!(crate::repo::commit_count(&d, T), Ok(0));
+
+    fs::write(d.join("a.txt"), "1\n").unwrap();
+    git(&d, &["add", "a.txt"]);
+    git(&d, &["commit", "-q", "-m", "one"]);
+    assert_eq!(crate::repo::commit_count(&d, T), Ok(1));
+
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    fs::write(d.join("b.txt"), "2\n").unwrap();
+    git(&d, &["add", "b.txt"]);
+    git(&d, &["commit", "-q", "-m", "two"]);
+    git(&d, &["checkout", "-q", "main"]);
+    fs::write(d.join("c.txt"), "3\n").unwrap();
+    git(&d, &["add", "c.txt"]);
+    git(&d, &["commit", "-q", "-m", "three"]);
+    // Unique commits across main and feature = 3.
+    assert_eq!(crate::repo::commit_count(&d, T), Ok(3));
+}
