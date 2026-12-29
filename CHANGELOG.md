@@ -28,12 +28,18 @@
 - Background `watch` (offline only), hardened systemd user unit management
   (`service print-unit | install | uninstall`), and opt-in desktop alerts via
   `notify-send` (`[alerts]`, `alert_state` schema v4, `ares alerts test`).
+- `ares park` and `ares unpark` (with `--repo` / `-r`, matching like `note`),
+  stored in a standalone `parked_repos` table (schema v5). Parked repos are
+  never called stale or neglected (and AI facts mark them parked), while
+  conflicts, uncommitted changes, and unpushed commits still show.
 - Shell completions (`bash`, `zsh`, `fish`), `ares man`, `scripts/check.sh`, and
   `scripts/install.sh`.
 
 ### Changed
-- `ares ask` prints the ranked attention list immediately for attention
-  questions and calls Ollama only when `--explain` is passed.
+- `ares ask` prints the deterministic list immediately for attention questions
+  and neglected/stale questions (excluding parked repos and `[github] accounts`
+  other-account clones), and calls Ollama only when `--explain` is passed.
+  Verification rejects calling any parked repo quiet, stale, or neglected.
 - Shared 80-column table styling across `repos`, `github`, `ask`, and bare
   `ares` (`NO_COLOR` disables colour only; untrusted text is sanitized before
   colour; behind-only other-account clones are omitted from attention lists).

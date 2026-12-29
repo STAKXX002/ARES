@@ -4,10 +4,14 @@ ARES is useful without any AI, and always will be. For attention questions
 (common phrasings such as "what needs attention?" or "which repos need
 attention?"), `ares ask` prints the deterministically ranked list
 (conflicted, failing CI, unpushed, uncommitted, behind; unreadable repos shown
-separately) immediately without waiting for Ollama. Pass `--explain` to also
-ask a local model through [Ollama](https://ollama.com) to word the ranked
-list; nothing leaves your computer. Other questions still use Ollama by
-default, and print the measured facts if Ollama is unavailable.
+separately) immediately without waiting for Ollama. The same instant path
+handles neglected/stale questions (such as "which repos are neglected?" or
+"what repos are stale?"), showing the deterministic stale report with parked
+repositories and clones of other accounts (`[github] accounts`) separated into
+their own lines. Pass `--explain` to also ask a local model through
+[Ollama](https://ollama.com) to word the list; nothing leaves your computer.
+Other questions still use Ollama by default, and print the measured facts if
+Ollama is unavailable.
 
 One-time setup:
 
@@ -28,7 +32,9 @@ and ask:
 ares ask "which projects need attention?" --root ~/projects            # instant ranked list, no Ollama
 ares ask "which projects need attention?" --root ~/projects --explain  # add local Ollama wording
 ares ask "which projects need attention?" --root ~/projects --online   # include GitHub facts
-ares ask "what is neglected?" --model llama3.2:3b --alias --root ~/projects
+ares ask "which repos are neglected?" --root ~/projects                # instant stale/neglected list, no Ollama
+ares ask "which repos are neglected?" --root ~/projects --explain      # add local Ollama wording
+ares ask "what is neglected?" --model llama3.2:3b --alias --explain --root ~/projects
 ```
 
 `--model` overrides `[ai] model` for one run. The question is the only
@@ -57,7 +63,9 @@ How the answer is checked, before you see it:
 - every number in a statement must appear in the facts it cites;
 - every repository it names must be the subject of a fact it cites, and a
   statement citing repository facts must name a repository;
-- a statement's claim category must match the kinds of the facts it cites;
+- a statement's claim category must match the kinds of the facts it cites, and
+  a parked repository may not be called quiet, stale, inactive, neglected, or
+  abandoned regardless of which fact is cited;
 - a statement that cites nothing may not contain a number or a repository
   name, and is marked `(inferred, no fact cited)`.
 

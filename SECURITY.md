@@ -8,9 +8,10 @@ remaining risks.
 1. **Read-only by default.** `ares` (no arguments), `ares note` (show),
    `repos`, `status`, `changes`, `history`, `recent`, `stale`, `files search`,
    `files duplicates`, and `config` do not write to user files. `scan`,
-   `watch`, `index`, and `note` (save or `--clear`) write only to ARES's own
-   database. `ares` (no arguments) and `ares note` (show) use a strictly
-   read-only handle that never creates or migrates even an older schema.
+   `watch`, `index`, `note` (save or `--clear`), `park`, and `unpark` write
+   only to ARES's own database. `ares` (no arguments), `ares stale`,
+   `ares note` (show), and `ares unpark` (pre-check) use a strictly read-only
+   handle that never creates or migrates even an older schema.
    (`open_existing`, used by read commands such as `changes`, `history`,
    `files search`, and `files duplicates`, never creates a database, though it
    upgrades an older ARES database schema if one exists.) `service install` and
@@ -108,8 +109,9 @@ Remaining risks:
   schema (negative or newer versions refused). Holds scan history (up to 1000
   scans), file index metadata and up to 64 KiB excerpts for allowlisted docs
   only, standalone `repo_notes` (canonical path, max 200 chars, sanitized on
-  save and display, never pruned with scans), and standalone `alert_state`
-  (canonical path, kind, `first_seen`, `alerted_at`).
+  save and display, never pruned with scans), standalone `alert_state`
+  (canonical path, kind, `first_seen`, `alerted_at`), and standalone
+  `parked_repos` (canonical path, `parked_at`, never pruned with scans).
 - **`ares watch`**: offline only. Never touches the network or any AI backend.
   Older `[watch] online_every` keys load and are ignored with a notice.
 - **Desktop alerts (`notify-send`)**: off by default

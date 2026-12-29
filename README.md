@@ -77,20 +77,24 @@ ares note "Finish docs"       # save/replace next-step note for current repo
 ares note -r webshop "Ship"   # manage a note from any directory (--repo / -r)
 ares note                     # show the saved note
 ares note --clear             # remove the saved note
+ares park -r webshop          # mark a repo deliberately on hold
+ares unpark -r webshop        # remove the parked marker
 ares repos --dirty            # list repositories with uncommitted changes
 ares scan                     # record a snapshot in ARES's database
 ares changes                  # compare the last two recorded scans
 ares github --online          # opt-in GitHub PR, issue, CI, and fetch check
 ares ask "what needs attention?"          # instant ranked list, no Ollama
+ares ask "which repos are neglected?"     # instant stale/neglected list, no Ollama
 ares ask "what is neglected?" --dry-run   # inspect exact local AI payload
 ares help                     # full usage (unchanged)
 ```
 
 Everything works offline except `ares notifications` and commands passed
 `--online` (through your existing `gh` login), plus `ares ask` talking to
-Ollama on `127.0.0.1` only. Only `scan`, `watch`, `index`, and `note`
-(save/`--clear`) write to ARES's database; `service install`/`uninstall` touch
-only `~/.config/systemd/user/ares.service` with `--yes`.
+Ollama on `127.0.0.1` only. Only `scan`, `watch`, `index`, `note`
+(save/`--clear`), `park`, and `unpark` write to ARES's database; `service
+install`/`uninstall` touch only `~/.config/systemd/user/ares.service` with
+`--yes`.
 
 ## Documentation
 

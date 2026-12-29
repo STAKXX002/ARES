@@ -6,7 +6,7 @@ Where ARES keeps configuration and data:
   when `XDG_CONFIG_HOME` is unset.
 - Database: `$XDG_DATA_HOME/ares/ares.db`, or `~/.local/share/ares/ares.db`
   when `XDG_DATA_HOME` is unset. Created only on write commands (`scan`,
-  `watch`, `index`, or `note` save).
+  `watch`, `index`, `note` save, or `park`).
 - Optional systemd user service unit: `~/.config/systemd/user/ares.service`
   (written only by `ares service install --yes`).
 
@@ -27,6 +27,8 @@ the config file.
 | --- | --- |
 | `ares` | Offline "today" view: shows "Pick up" (the repository with the most recent activity across its note's saved time, up to 200 changed/untracked file mtimes without following symlinks and clamping future times to now, or its last commit; shows `noted`, `edited`, or `committed`, with conflicts listed first; clean repositories with a note are eligible), "Needs you" (up to 5 other repositories ranked by the attention logic, or a note when none else need attention / when unreadable repos or scan errors exist), "Noted" (any other repository with a saved note, including clean/pushed repos), and one line counting the remaining repositories. Prints a setup hint and exits `0` when no scan roots are configured. Opens ARES's database strictly read-only if present (never creates or migrates it). Never uses AI or network. |
 | `ares note [-r\|--repo NAME] [TEXT \| --clear]` | Show, save/replace, or clear a next-step note (up to 200 characters) for the current repository or a discovered repository matched by `--repo NAME` / `-r NAME` (name, unique prefix, full/relative path, or trailing path such as `group/webshop`, case-insensitive). When ambiguous, prints a unique `try:` command for each match preserving your note text (shell-quoted) or `--clear`, checked against your current directory; suggests close names on no match. Matched by canonical path, stored only in ARES's database (`repo_notes`, never pruned with scans), never inside the repository, and never sent to AI or GitHub. Without `--repo`, warns if the repository is outside configured scan roots or skipped by discovery. |
+| `ares park [-r\|--repo NAME]` | Mark the current repository (or one matched by `--repo` / `-r`) as deliberately on hold in ARES's database (`parked_repos`, never pruned with scans). Parked repositories are never reported as stale or neglected, while conflicts, uncommitted changes, and unpushed commits still show. Without `--repo`, warns if the repository is outside configured scan roots or skipped by discovery. |
+| `ares unpark [-r\|--repo NAME]` | Remove the parked marker for the current repository (or one matched by `--repo` / `-r`). Checks read-only first so a missing or older database is never created or migrated when the repository is not parked. |
 | `ares repos [--dirty] [--root PATH]... [PATH]...` | List repositories and their state. `--dirty` shows only those with uncommitted changes (plus any that could not be read). |
 | `ares status [--root PATH]... [PATH]...` | Overview of which repositories need attention, grouped by reason: conflicted, uncommitted, unpushed, behind, unreadable. |
 | `ares scan [--root PATH]... [PATH]...` | Same report as `status`, and also records a snapshot in ARES's database. Reports how the previous recorded scan compares in size and age. |
@@ -38,8 +40,8 @@ the config file.
 | `ares github [--online] [--root PATH]... [PATH]...` | Show which repositories have a github.com `origin`, as `owner/name`. By default this reads local git configuration only. With `--online` it also reports open pull requests, open issues, the latest CI run on the default branch (and failing latest runs on non-default branches within 30 days, skipping `pull_request` events), the last push, and whether GitHub has commits you have not fetched, using your `gh` login. |
 | `ares notifications [--all]` | List GitHub notifications through your `gh` login, grouped by repository with counts first (unread only by default, or read and unread with `--all`). Strictly `GET` and never marks notifications as read. Requires explicit invocation. |
 | `ares recent [--limit N] [--root PATH]... [PATH]...` | Show the newest `N` commits across local branches per repository (default `3`, max `50`). Commit subjects have control characters stripped and are never sent to facts or AI prompts. Offline and read-only. |
-| `ares stale [--days N] [--root PATH]... [PATH]...` | List repositories whose newest commit (on any local branch) is at least N days old, longest-quiet first, with any uncommitted files or unpushed commits that suggest unfinished work. Default 90 days. Offline and read-only. |
-| `ares ask [QUESTION] [--model NAME] [--explain] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...` | For attention questions (e.g. "what needs attention?"), prints the ranked attention list immediately without calling Ollama; add `--explain` for optional local Ollama wording. Other questions ask Ollama using only numbered measured facts, verified before display (falling back to measured facts if Ollama is unavailable). `--dry-run` prints exactly what the model would receive and sends nothing. See [ai.md](ai.md). |
+| `ares stale [--days N] [--root PATH]... [PATH]...` | List repositories whose newest commit (on any local branch) is at least N days old, longest-quiet first, with any uncommitted files or unpushed commits that suggest unfinished work. Default 90 days. Parked repositories are listed separately under `parked:`. Offline and read-only. |
+| `ares ask [QUESTION] [--model NAME] [--explain] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...` | For attention questions (e.g. "what needs attention?") and neglected/stale questions (e.g. "which repos are neglected?"), prints the deterministic list immediately without calling Ollama; add `--explain` for optional local Ollama wording. Neglected answers exclude parked repositories and clones of other GitHub accounts (`[github] accounts`). Other questions ask Ollama using only numbered measured facts, verified before display (falling back to measured facts if Ollama is unavailable). `--dry-run` prints exactly what the model would receive and sends nothing. See [ai.md](ai.md). |
 | `ares index [--root PATH]... [PATH]...` | Index files under configured or given roots into ARES's SQLite database. Skips `.git`, excluded directories, symlinks, and model weights; records metadata only for secret-like files; stores up to 64 KiB of text for allowlisted docs. |
 | `ares files search QUERY [--ext EXT] [--limit N]` | Search indexed filenames and allowlisted documentation excerpts using SQLite FTS5 (plus `LIKE` for paths). Never returns sensitive files. Read-only. |
 | `ares files duplicates [--min-size N]` | Find duplicate files by size, 64-bit FNV-1a pre-filter hash, and byte-for-byte confirmation on disk. Default minimum size 1 byte. Read-only. |
@@ -118,11 +120,13 @@ change counts shown by `repos`. It stores no file contents. The directory
 is created with mode 0700 and the file with 0600, and the newest 1000 scans
 are kept. To remove all history, delete the file.
 
-`repos` and `status` never create or touch the database. `ares` (no arguments)
-and `ares note` (show) open an existing database strictly read-only without
-creating or migrating it. `changes`, `files search`, and `files duplicates`
-only read it, and never create it. `ares note "text"` writes notes to the
-standalone `repo_notes` table (never pruned with scans).
+`repos` and `status` never create or touch the database. `ares` (no arguments),
+`ares stale`, `ares note` (show), and `ares unpark` (when nothing is parked)
+open an existing database strictly read-only without creating or migrating it.
+`changes`, `files search`, and `files duplicates` only read it, and never
+create it. `ares note "text"` writes notes to the standalone `repo_notes` table,
+and `ares park` / `ares unpark` write to the standalone `parked_repos` table
+(neither is pruned with scans).
 
 ## File indexing
 
