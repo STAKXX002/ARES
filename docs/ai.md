@@ -20,9 +20,14 @@ repository names (aliased as `R1`, `R2`, ... with `--alias`) to local
 - `repo_status` (uses `repo`, validated against discovered repositories;
   ambiguous names print `try: ares ask --repo <selector>` commands)
 - `most_commits`, `fewest_commits`, `newest`, `oldest`, `most_uncommitted`,
-  `fewest_uncommitted` (other-account clones are excluded from rankings)
+  `fewest_uncommitted` (other-account clones are excluded from rankings; zero
+  rows are omitted only for `most_uncommitted`, while `fewest_uncommitted`
+  lists clean repos as tied for cleanest; questions mentioning "push" answered
+  by commit date say so plainly)
 - `neglected`
 - `attention`
+- `ci_status`, `open_prs` (require `--online`; failed lookups are listed as
+  `unknown`, never green)
 - `unsupported`
 
 `repo` is ignored unless `action` is `repo_status`. Invalid or truncated

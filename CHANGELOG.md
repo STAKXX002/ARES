@@ -36,9 +36,13 @@
 - Two-field JSON-schema intent router (`action` and `repo`) for non-shortcut
   `ares ask` questions (`repo_status`, `most_commits`, `fewest_commits`,
   `newest`, `oldest`, `most_uncommitted`, `fewest_uncommitted`, `neglected`,
-  `attention`, `unsupported`), with a `Read as:` line, strict validation
-  (invalid/truncated becomes `unsupported`; `repo` ignored unless
-  `repo_status`), and code-computed rankings excluding other-account clones.
+  `attention`, `ci_status`, `open_prs`, `unsupported`), with a `Read as:` line,
+  strict validation (invalid/truncated becomes `unsupported`; `repo` ignored
+  unless `repo_status`), and code-computed rankings excluding other-account
+  clones. `ci_status` and `open_prs` require `--online`, reuse `ares github`
+  fetching, and list failed checks as `unknown`, never green. Zero rows are
+  omitted only for `most_uncommitted` (`fewest_uncommitted` ties clean repos);
+  "push" questions answered by last commit time print a plain note.
 - `scripts/eval-routing.sh` (out of CI) to score 30 eval phrasings plus 10
   held-out phrasings against a real local Ollama model via a loopback proxy,
   saving raw replies and failure reasons, separating `unsupported` from wrong
