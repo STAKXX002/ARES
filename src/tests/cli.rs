@@ -702,3 +702,51 @@ fn note_parses_repo_flag_long_short_and_rejects_invalid() {
     let fish = completions(Shell::Fish);
     assert!(fish.contains("-s r -l repo -r"), "{fish}");
 }
+
+#[test]
+fn park_and_unpark_parse_cwd_and_repo_flags_and_appear_in_docs() {
+    assert_eq!(cmd("park"), Command::Park(ParkArgs { repo: None }));
+    assert_eq!(cmd("unpark"), Command::Unpark(ParkArgs { repo: None }));
+    assert_eq!(
+        cmd("park --repo webshop"),
+        Command::Park(ParkArgs {
+            repo: Some("webshop".into()),
+        })
+    );
+    assert_eq!(
+        cmd("park -r=blog-engine"),
+        Command::Park(ParkArgs {
+            repo: Some("blog-engine".into()),
+        })
+    );
+    assert_eq!(
+        cmd("unpark -r chess-bot"),
+        Command::Unpark(ParkArgs {
+            repo: Some("chess-bot".into()),
+        })
+    );
+    assert_eq!(
+        cmd("unpark --repo=weather-cli"),
+        Command::Unpark(ParkArgs {
+            repo: Some("weather-cli".into()),
+        })
+    );
+
+    assert!(err("park --repo").contains("needs a value"));
+    assert!(err("unpark -r").contains("needs a value"));
+    assert!(err("park --repo=").contains("non-empty"));
+    assert!(err("park -r a --repo b").contains("only be given once"));
+    assert!(err("park extra").contains("unexpected argument"));
+    assert!(err("unpark --bogus").contains("unknown option"));
+
+    let help = help_text();
+    assert!(help.contains("park [-r|--repo NAME]"), "{help}");
+    assert!(help.contains("unpark [-r|--repo NAME]"), "{help}");
+    let man = man_page();
+    assert!(man.contains(".B ares park"), "{man}");
+    assert!(man.contains(".B ares unpark"), "{man}");
+    for sh in [Shell::Bash, Shell::Zsh, Shell::Fish] {
+        let c = completions(sh);
+        assert!(c.contains("park") && c.contains("unpark"), "{sh:?}: {c}");
+    }
+}

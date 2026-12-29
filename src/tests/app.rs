@@ -3136,3 +3136,285 @@ fn note_repo_ambiguity_prints_executable_try_commands_with_text_and_clear() {
     let (_, out_nested, _) = go(&["note"], &env_nested);
     assert_eq!(out_nested.trim(), "nested note");
 }
+
+#[test]
+fn park_unpark_cwd_repo_ambiguity_idempotency_and_outside_roots_warning() {
+    let s = Sandbox::new();
+    let web = s.repo("webshop");
+    let now = s.env().now_secs;
+    commit_at(&web, "old", now - 300 * 86_400);
+    let top_dup = s.repo("recipe-api");
+    let nested_dup = s.code().join("archive/recipe-api");
+    fs::create_dir_all(&nested_dup).unwrap();
+    git(&nested_dup, &["init", "-q", "-b", "main"]);
+    let outside = TempDir::new();
+    let outside_repo = outside.path().join("notes-app");
+    fs::create_dir_all(&outside_repo).unwrap();
+    git(&outside_repo, &["init", "-q", "-b", "main"]);
+
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+
+    // Unpark with no database does not create one.
+    let mut env = s.env();
+    env.cwd = web.clone();
+    let (c, out, err) = go(&["unpark"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("not parked"), "{out}");
+    assert!(!s.db().exists());
+
+    // Park from cwd is idempotent and never writes inside the repo.
+    let before = fs::read_dir(&web).unwrap().count();
+    let (c, out, err) = go(&["park"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Parked webshop"), "{out}");
+    assert_eq!(fs::read_dir(&web).unwrap().count(), before);
+
+    let (c, out, err) = go(&["park"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("already parked"), "{out}");
+
+    // Ambiguous --repo prints try commands for park and unpark.
+    let mut cwd_env = s.env();
+    cwd_env.cwd = s.root.path().to_path_buf();
+    let (c, _, err) = go(&["park", "--repo", "recipe-api"], &cwd_env);
+    assert_eq!(c, 1);
+    assert!(
+        err.contains("try: ares park --repo code/recipe-api"),
+        "{err}"
+    );
+    assert!(
+        err.contains("try: ares park --repo archive/recipe-api"),
+        "{err}"
+    );
+    let (c, _, err) = go(&["park", "-r", "archive/recipe-api"], &cwd_env);
+    assert_eq!(c, 0, "{err}");
+
+    // Unpark via -r works and is idempotent.
+    let (c, out, err) = go(&["unpark", "-r", "archive/recipe-api"], &cwd_env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Unparked recipe-api"), "{out}");
+    let (c, out, err) = go(&["unpark", "-r", "archive/recipe-api"], &cwd_env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("not parked"), "{out}");
+    let _ = top_dup;
+
+    // Outside configured scan roots still saves and warns.
+    let mut out_env = s.env();
+    out_env.cwd = outside_repo;
+    let (c, out, err) = go(&["park"], &out_env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Parked notes-app"), "{out}");
+    assert!(err.contains("outside"), "{err}");
+}
+
+#[test]
+fn park_hides_repo_from_stale_but_keeps_conflicts_uncommitted_and_unpushed() {
+    let s = Sandbox::new();
+    let parked = s.repo("webshop");
+    let origin = TempDir::new();
+    git(origin.path(), &["init", "-q", "--bare", "-b", "main"]);
+    git(
+        &parked,
+        &["remote", "add", "origin", &origin.path().to_string_lossy()],
+    );
+    let now = s.env().now_secs;
+    commit_at(&parked, "initial", now - 300 * 86_400);
+    git(&parked, &["push", "-q", "-u", "origin", "main"]);
+    commit_at(&parked, "ahead-commit", now - 250 * 86_400);
+    fs::write(parked.join("wip.txt"), "uncommitted\n").unwrap();
+
+    let quiet = s.repo("blog-engine");
+    commit_at(&quiet, "old", now - 250 * 86_400);
+
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    let (c, _, err) = go(&["park", "--repo", "webshop"], &s.env());
+    assert_eq!(c, 0, "{err}");
+
+    // Stale excludes webshop from inactive and lists it under parked:.
+    let (c, out, err) = go(&["stale"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(
+        out.contains("1 with no commit in 90+ days, 1 parked"),
+        "{out}"
+    );
+    assert!(out.contains("blog-engine  last commit"), "{out}");
+    assert!(out.contains("parked:          webshop"), "{out}");
+
+    // Uncommitted and unpushed still appear in repos, status, and today view.
+    let (_, repos_out, _) = go(&["repos"], &s.env());
+    assert!(repos_out.contains("webshop"), "{repos_out}");
+    assert!(repos_out.contains("1 changed"), "{repos_out}");
+    assert!(repos_out.contains("1 ahead"), "{repos_out}");
+
+    let (_, today_out, _) = go(&[], &s.env());
+    assert!(today_out.contains("webshop"), "{today_out}");
+    assert!(today_out.contains("1 unpushed"), "{today_out}");
+    assert!(today_out.contains("1 untracked"), "{today_out}");
+
+    // Dry-run facts say parked and omit quiet, while keeping uncommitted and unpushed.
+    let (_, dry_out, _) = go(
+        &["ask", "which repos are neglected?", "--dry-run"],
+        &s.env(),
+    );
+    assert!(
+        dry_out.contains("is parked (deliberately on hold)."),
+        "{dry_out}"
+    );
+    assert!(
+        !dry_out.contains("\"repo\":\"webshop\",\"text\":\"has been quiet"),
+        "{dry_out}"
+    );
+    assert!(dry_out.contains("uncommitted"), "{dry_out}");
+    assert!(dry_out.contains("not yet pushed"), "{dry_out}");
+}
+
+#[test]
+fn park_keeps_merge_conflicts_visible() {
+    let s = Sandbox::new();
+    let conflicted = s.repo("chess-bot");
+    fs::write(conflicted.join("shared.txt"), "base\n").unwrap();
+    git(&conflicted, &["add", "shared.txt"]);
+    git(&conflicted, &["commit", "-q", "-m", "base"]);
+    git(&conflicted, &["checkout", "-q", "-b", "other"]);
+    fs::write(conflicted.join("shared.txt"), "from other\n").unwrap();
+    git(&conflicted, &["commit", "-q", "-am", "other"]);
+    git(&conflicted, &["checkout", "-q", "-"]);
+    fs::write(conflicted.join("shared.txt"), "from main\n").unwrap();
+    git(&conflicted, &["commit", "-q", "-am", "main"]);
+    git_merge_conflict(&conflicted, "other");
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    let (c, _, err) = go(&["park", "--repo", "chess-bot"], &s.env());
+    assert_eq!(c, 0, "{err}");
+
+    let (_, today_out, _) = go(&[], &s.env());
+    assert!(today_out.contains("chess-bot"), "{today_out}");
+    assert!(today_out.contains("1 conflicted"), "{today_out}");
+    let (_, status_out, _) = go(&["status"], &s.env());
+    assert!(
+        status_out.contains("conflicted:  chess-bot"),
+        "{status_out}"
+    );
+}
+
+#[test]
+fn unpark_leaves_v4_database_unchanged() {
+    let s = Sandbox::new();
+    let repo = s.repo("webshop");
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    let db = s.db();
+    fs::create_dir_all(db.parent().unwrap()).unwrap();
+    {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch(
+            "CREATE TABLE scans (id INTEGER PRIMARY KEY, started_at INTEGER NOT NULL, repo_count INTEGER NOT NULL);
+             PRAGMA user_version = 4;",
+        )
+        .unwrap();
+    }
+    let before = fs::read(&db).unwrap();
+    let mut env = s.env();
+    env.cwd = repo;
+    let (c, out, err) = go(&["unpark"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("not parked"), "{out}");
+    assert_eq!(fs::read(&db).unwrap(), before);
+}
+
+#[test]
+fn instant_neglected_answer_excludes_parked_and_other_accounts_without_ollama() {
+    let s = Sandbox::new();
+    let now = s.env().now_secs;
+    let mine = s.repo("blog-engine");
+    commit_at(&mine, "old", now - 200 * 86_400);
+
+    let parked = s.repo("chess-bot");
+    commit_at(&parked, "old", now - 300 * 86_400);
+
+    let clone = s.repo("weather-cli");
+    commit_at(&clone, "old", now - 400 * 86_400);
+    git(
+        &clone,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/someone-else/weather-cli.git",
+        ],
+    );
+
+    // No model configured; instant neglected answer must still succeed with exit 0.
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[github]\naccounts = [\"me\"]\n",
+        s.code().display()
+    ));
+    let (c, _, err) = go(&["park", "--repo", "chess-bot"], &s.env());
+    assert_eq!(c, 0, "{err}");
+
+    let (c, out, err) = go(&["ask", "which repos are neglected?"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(
+        out.starts_with("3 repositories: 0 active, 1 with no commit in 90+ days, 1 parked, 1 from other accounts.\n"),
+        "{out}"
+    );
+    assert!(out.contains("blog-engine  last commit"), "{out}");
+    assert!(out.contains("parked:          chess-bot"), "{out}");
+    assert!(out.contains("other accounts:  weather-cli"), "{out}");
+    assert!(!err.contains("asking "), "{err}");
+    assert!(!err.contains("no model"), "{err}");
+}
+
+#[test]
+fn instant_neglected_explain_rejects_model_calling_parked_repo_neglected() {
+    let s = Sandbox::new();
+    let now = s.env().now_secs;
+    let parked = s.repo("webshop");
+    commit_at(&parked, "old", now - 300 * 86_400);
+    let quiet = s.repo("blog-engine");
+    commit_at(&quiet, "old", now - 200 * 86_400);
+
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+    let (c, _, err) = go(&["park", "--repo", "webshop"], &s.env());
+    assert_eq!(c, 0, "{err}");
+
+    let parked_id = fact_id(&s, "webshop is parked (deliberately on hold).");
+    let quiet_id = fact_id(
+        &s,
+        "blog-engine has been quiet for 200 days since its last commit.",
+    );
+
+    let srv = FakeHttp::serve(vec![generate(&reply_json(&[
+        ("webshop is neglected.", &[parked_id.as_str()]),
+        (
+            "blog-engine has been quiet for 200 days.",
+            &[quiet_id.as_str()],
+        ),
+    ]))]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"qwen2.5:1.5b\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv.addr.port()
+    ));
+
+    let (c, out, err) = go(
+        &["ask", "which repos are neglected?", "--explain"],
+        &s.env(),
+    );
+    assert_eq!(c, 0, "{err}");
+    let list_pos = out.find("parked:          webshop").expect("instant list");
+    let ai_pos = out.find("AI summary (").expect("AI summary");
+    assert!(list_pos < ai_pos, "{out}");
+    assert!(
+        out.contains("blog-engine has been quiet for 200 days."),
+        "{out}"
+    );
+    assert!(!out.contains("webshop is neglected."), "{out}");
+    assert!(
+        out.contains("1 statement was rejected by the checks:"),
+        "{out}"
+    );
+    assert!(
+        out.contains("called a parked repository neglected or stale"),
+        "{out}"
+    );
+    assert_eq!(srv.requests().len(), 1);
+}

@@ -570,3 +570,72 @@ fn rejects_statements_whose_cited_fact_kinds_do_not_match_their_claim() {
         Verdict::Verified
     );
 }
+
+#[test]
+fn rejects_calling_a_parked_repo_neglected_or_stale_and_verifies_parked_claims() {
+    let f = crate::facts::Facts {
+        names: vec!["webshop".into(), "blog-engine".into()],
+        facts: vec![
+            crate::facts::Fact {
+                id: 1,
+                kind: crate::facts::Kind::Parked,
+                subject: Some(0),
+                predicate: "is parked (deliberately on hold).".into(),
+            },
+            crate::facts::Fact {
+                id: 2,
+                kind: crate::facts::Kind::Uncommitted,
+                subject: Some(0),
+                predicate: "has 1 file uncommitted (0 staged, 1 unstaged, 0 untracked).".into(),
+            },
+            crate::facts::Fact {
+                id: 3,
+                kind: crate::facts::Kind::NoCommits,
+                subject: Some(0),
+                predicate: "is an empty repository with no commits yet.".into(),
+            },
+            crate::facts::Fact {
+                id: 4,
+                kind: crate::facts::Kind::Quiet,
+                subject: Some(1),
+                predicate: "has been quiet for 200 days since its last commit.".into(),
+            },
+        ],
+        omitted: 0,
+    };
+
+    let check_one = |text: &str, cites: &[&str]| {
+        let s = Statement {
+            text: text.into(),
+            cites: cites.iter().map(|c| c.to_string()).collect(),
+        };
+        check(&[s], &f, false)[0].verdict.clone()
+    };
+
+    for (text, cites) in [
+        ("webshop is neglected.", &["F1"][..]),
+        ("webshop is stale.", &["F1"][..]),
+        ("webshop is quiet.", &["F1"][..]),
+        ("webshop is inactive.", &["F1"][..]),
+        ("webshop is abandoned.", &["F1"][..]),
+        ("webshop is neglected.", &["F2"][..]),
+        ("webshop is neglected.", &["F3"][..]),
+    ] {
+        let v = check_one(text, cites);
+        assert!(
+            matches!(v, Verdict::Rejected(_)),
+            "expected rejection for {text:?} citing {cites:?}, got {v:?}"
+        );
+    }
+
+    assert_eq!(check_one("webshop is parked.", &["F1"]), Verdict::Verified);
+    assert_eq!(check_one("webshop is on hold.", &["F1"]), Verdict::Verified);
+    assert_eq!(
+        check_one("blog-engine is neglected.", &["F4"]),
+        Verdict::Verified
+    );
+    assert!(matches!(
+        check_one("blog-engine is parked.", &["F4"]),
+        Verdict::Rejected(_)
+    ));
+}

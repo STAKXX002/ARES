@@ -1,5 +1,6 @@
 use crate::repo::{RepoReport, RepoState};
-use crate::stale::{classify, StaleItem};
+use crate::stale::{classify, classify_with_exclusions, is_neglected_question, StaleItem};
+use std::collections::HashSet;
 use std::path::Path;
 
 const DAY: u64 = 86_400;
@@ -150,4 +151,85 @@ fn the_buckets_always_add_up_to_the_total() {
         r.active() + r.inactive.len() + r.no_commits.len() + r.unreadable.len(),
         r.total
     );
+}
+
+#[test]
+fn classify_with_exclusions_separates_parked_and_other_accounts_and_keeps_unreadable() {
+    let broken = RepoReport {
+        path: Path::new("/r/broken").into(),
+        name: "broken".into(),
+        state: Err("boom".into()),
+    };
+    let input = vec![
+        (repo("webshop", 0, None), ago(1)),
+        (repo("blog-engine", 0, None), ago(400)),
+        (repo("chess-bot", 0, None), ago(500)),
+        (repo("empty-parked", 0, None), Ok(None)),
+        (repo("weather-cli", 0, None), ago(600)),
+        (repo("dotfiles", 0, None), Ok(None)),
+        (broken, ago(700)),
+    ];
+    let parked: HashSet<&Path> = [
+        Path::new("/r/chess-bot"),
+        Path::new("/r/empty-parked"),
+        Path::new("/r/broken"),
+    ]
+    .into_iter()
+    .collect();
+    let other: HashSet<&Path> = [Path::new("/r/weather-cli")].into_iter().collect();
+
+    let r = classify_with_exclusions(&input, NOW, 90, &parked, &other);
+    assert_eq!(r.total, 7);
+    assert_eq!(r.active(), 1);
+    assert_eq!(
+        r.inactive
+            .iter()
+            .map(|i| i.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["blog-engine"]
+    );
+    assert_eq!(r.parked, vec!["chess-bot", "empty-parked"]);
+    assert_eq!(r.other_account, vec!["weather-cli"]);
+    assert_eq!(r.no_commits, vec!["dotfiles"]);
+    assert_eq!(r.unreadable, vec!["broken"]);
+    assert_eq!(
+        r.active()
+            + r.inactive.len()
+            + r.parked.len()
+            + r.other_account.len()
+            + r.no_commits.len()
+            + r.unreadable.len(),
+        r.total
+    );
+}
+
+#[test]
+fn is_neglected_question_matches_common_phrasings_and_skips_unrelated() {
+    for yes in [
+        "which repos are neglected?",
+        "Which repo is neglected",
+        "what repos are stale?",
+        "what projects are quiet today?",
+        "which repositories have been inactive?",
+        "which projects seem abandoned right now?",
+        "what is neglected?",
+        "which repos are old?",
+        "which repos look stale!",
+    ] {
+        assert!(is_neglected_question(yes), "expected match for {yes:?}");
+    }
+
+    for no in [
+        "",
+        "which repos need attention?",
+        "what needs attention?",
+        "which repos have failing CI?",
+        "Give me a status overview.",
+        "which repos are parked?",
+        "what changed recently?",
+        "why is webshop neglected?",
+        "is webshop neglected?",
+    ] {
+        assert!(!is_neglected_question(no), "unexpected match for {no:?}");
+    }
 }

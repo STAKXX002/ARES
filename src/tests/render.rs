@@ -913,6 +913,25 @@ fn stale_lists_are_truncated_and_names_are_sanitized() {
 }
 
 #[test]
+fn stale_renders_parked_and_other_accounts_lines() {
+    let r = StaleReport {
+        days: 90,
+        total: 4,
+        inactive: vec![item("blog-engine", 150, 0, 0)],
+        parked: vec!["chess-bot".into()],
+        other_account: vec!["weather-cli".into()],
+        ..StaleReport::default()
+    };
+    let out = stale(&r, &[], &opts(Voice::Plain, false));
+    assert!(
+        out.starts_with("4 repositories: 1 active, 1 with no commit in 90+ days, 1 parked, 1 from other accounts.\n"),
+        "{out}"
+    );
+    assert!(out.contains("parked:          chess-bot\n"), "{out}");
+    assert!(out.contains("other accounts:  weather-cli\n"), "{out}");
+}
+
+#[test]
 fn stale_fact_lines_are_identical_across_voices_and_flavor_is_one_remark() {
     let plain = stale(&stale_sample(), &[], &opts(Voice::Plain, false));
     for v in [Voice::Cheerful, Voice::Deadpan] {

@@ -596,3 +596,72 @@ fn facts_names_strip_bidi_and_c1_controls() {
         );
     }
 }
+
+#[test]
+fn build_with_parked_emits_parked_fact_omits_quiet_and_keeps_local_work() {
+    let mut dirty_parked = st();
+    dirty_parked.conflicted = 1;
+    dirty_parked.changed_files = 2;
+    dirty_parked.unstaged = 2;
+    dirty_parked.ahead = Some(3);
+    let reports = vec![rep("webshop", dirty_parked), rep("blog-engine", st())];
+    let stale = StaleReport {
+        days: 90,
+        total: 2,
+        inactive: vec![
+            StaleItem {
+                name: "webshop".into(),
+                path: Path::new("/r/webshop").into(),
+                age_days: 300,
+                dirty_files: 2,
+                unpushed: 3,
+            },
+            StaleItem {
+                name: "blog-engine".into(),
+                path: Path::new("/r/blog-engine").into(),
+                age_days: 300,
+                dirty_files: 0,
+                unpushed: 0,
+            },
+        ],
+        ..StaleReport::default()
+    };
+
+    let f = crate::facts::build_with_parked(
+        &reports,
+        &stale,
+        None,
+        None,
+        None,
+        None,
+        Some(&[true, false]),
+    );
+    let t = texts(&f);
+    assert!(
+        t.contains(&"webshop is parked (deliberately on hold).".to_string()),
+        "{t:#?}"
+    );
+    assert!(
+        !t.iter()
+            .any(|x| x.starts_with("webshop ") && x.contains("quiet")),
+        "{t:#?}"
+    );
+    assert!(
+        t.iter().any(|x| x == "webshop has 1 file conflicted."),
+        "{t:#?}"
+    );
+    assert!(
+        t.iter()
+            .any(|x| x.starts_with("webshop has 2 files uncommitted")),
+        "{t:#?}"
+    );
+    assert!(
+        t.iter()
+            .any(|x| x == "webshop has 3 commits not yet pushed to its upstream."),
+        "{t:#?}"
+    );
+    assert!(
+        t.contains(&"blog-engine has been quiet for 300 days since its last commit.".to_string()),
+        "{t:#?}"
+    );
+}

@@ -706,3 +706,81 @@ fn v3_database_upgrades_to_v4_preserving_notes_and_open_read_only_stays_v3() {
     }
     assert_eq!(s.load_alert_state().unwrap().len(), 1);
 }
+
+#[test]
+fn v4_database_upgrades_to_v5_preserving_notes_and_alerts_and_open_read_only_stays_v4() {
+    let t = TempDir::new();
+    let db = t.path().join("v4.db");
+    {
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch(MIGRATIONS[0]).unwrap();
+        c.execute_batch(MIGRATIONS[1]).unwrap();
+        c.execute_batch(MIGRATIONS[2]).unwrap();
+        c.execute_batch(MIGRATIONS[3]).unwrap();
+        c.execute_batch("PRAGMA user_version = 4;").unwrap();
+        c.execute(
+            "INSERT INTO repo_notes (path, note, updated_at) VALUES ('/r/webshop', 'kept', 42)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO alert_state (path, kind, first_seen, alerted_at) VALUES ('/r/webshop', 'conflict', 10, 20)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let before = fs::read(&db).unwrap();
+    let (ro, ver) = Store::open_read_only(&db).unwrap().unwrap();
+    assert_eq!(ver, 4);
+    assert_eq!(
+        ro.get_note(Path::new("/r/webshop")).unwrap().as_deref(),
+        Some("kept")
+    );
+    drop(ro);
+    assert_eq!(fs::read(&db).unwrap(), before);
+
+    let mut s = Store::open(&db).unwrap();
+    assert_eq!(s.schema_version().unwrap(), 5);
+    assert_eq!(
+        s.get_note(Path::new("/r/webshop")).unwrap().as_deref(),
+        Some("kept")
+    );
+    assert_eq!(s.load_alert_state().unwrap().len(), 1);
+    assert!(s.load_parked().unwrap().is_empty());
+
+    assert!(s.park_repo(Path::new("/r/webshop"), 100).unwrap());
+    assert!(!s.park_repo(Path::new("/r/webshop"), 101).unwrap());
+    assert!(s.is_parked(Path::new("/r/webshop")).unwrap());
+
+    for i in 1..=4 {
+        s.record_scan_keeping(100 + i, &[ok("webshop", 1, Some(1))], 2)
+            .unwrap();
+    }
+    assert!(s.is_parked(Path::new("/r/webshop")).unwrap());
+    assert_eq!(s.load_parked().unwrap().len(), 1);
+
+    assert!(s.unpark_repo(Path::new("/r/webshop")).unwrap());
+    assert!(!s.unpark_repo(Path::new("/r/webshop")).unwrap());
+    assert!(!s.is_parked(Path::new("/r/webshop")).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn parked_matches_canonical_path_across_symlinked_parent_dir() {
+    let t = TempDir::new();
+    let real_parent = t.path().join("real");
+    let link_parent = t.path().join("link");
+    let repo = real_parent.join("webshop");
+    fs::create_dir_all(&repo).unwrap();
+    std::os::unix::fs::symlink(&real_parent, &link_parent).unwrap();
+    let via_link = link_parent.join("webshop");
+
+    let db = t.path().join("ares.db");
+    let mut s = Store::open(&db).unwrap();
+    assert!(s.park_repo(&via_link, 50).unwrap());
+    assert!(s.is_parked(&repo).unwrap());
+    assert!(s.is_parked(&via_link).unwrap());
+    assert!(s.unpark_repo(&repo).unwrap());
+    assert!(!s.is_parked(&via_link).unwrap());
+}
