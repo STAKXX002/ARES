@@ -1,6 +1,6 @@
 use super::{load_config, resolve_voice, Env, StderrProgress};
 use crate::attention;
-use crate::cli::{Global, NoteArgs};
+use crate::cli::{Global, NoteArgs, ParkArgs};
 use crate::config;
 use crate::discovery;
 use crate::render;
@@ -159,6 +159,190 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
+fn warn_if_hidden_from_discovery(
+    cfg: &config::Config,
+    repo_root: &Path,
+    verb: &str,
+    err: &mut dyn Write,
+) {
+    if cfg.scan.roots.is_empty() {
+        let _ = writeln!(
+            err,
+            "ares: {verb}, but no scan roots are configured so bare `ares` and `stale` won't see it yet."
+        );
+    } else {
+        let target_key = crate::store::canonical_repo_key(repo_root);
+        let found = discovery::discover(&cfg.scan.roots, &cfg.scan_options());
+        let visible = found
+            .repos
+            .iter()
+            .any(|p| crate::store::canonical_repo_key(p) == target_key);
+        if !visible {
+            let _ = writeln!(
+                err,
+                "ares: {verb}, but bare `ares` won't show it (repository is outside configured scan roots or skipped by discovery)."
+            );
+        }
+    }
+}
+
+fn resolve_target_repo(
+    cfg: &config::Config,
+    repo_flag: Option<&str>,
+    cmd_name: &str,
+    tail: &str,
+    env: &Env,
+    err: &mut dyn Write,
+) -> Option<(std::path::PathBuf, bool)> {
+    if let Some(query) = repo_flag {
+        if cfg.scan.roots.is_empty() {
+            let _ = writeln!(
+                err,
+                "ares: no scan roots configured; add [scan] roots to look up repositories by --repo."
+            );
+            return None;
+        }
+        let found = discovery::discover(&cfg.scan.roots, &cfg.scan_options());
+        match discovery::resolve_repo_by_name(query, &found.repos, &env.cwd) {
+            Ok(path) => Some((path, true)),
+            Err(discovery::RepoMatchError::Ambiguous(paths)) => {
+                let clean_q = crate::redact::clean_terminal(query, '?');
+                let _ = writeln!(err, "ares: '{clean_q}' matches multiple repositories:");
+                for p in paths {
+                    let clean_p = crate::redact::clean_terminal(&p.display().to_string(), '?');
+                    let sel = discovery::unique_selector(&p, &found.repos, &env.cwd);
+                    let clean_sel = crate::redact::clean_terminal(&sel, '?');
+                    let _ = writeln!(err, "  {clean_p}");
+                    let _ = writeln!(
+                        err,
+                        "    try: ares {cmd_name} --repo {}{tail}",
+                        shell_quote(&clean_sel)
+                    );
+                }
+                None
+            }
+            Err(discovery::RepoMatchError::NotFound { suggestions }) => {
+                let clean_q = crate::redact::clean_terminal(query, '?');
+                let _ = writeln!(err, "ares: no repository matching '{clean_q}'.");
+                if !suggestions.is_empty() {
+                    let clean_s: Vec<String> = suggestions
+                        .iter()
+                        .map(|s| crate::redact::clean_terminal(s, '?'))
+                        .collect();
+                    let _ = writeln!(err, "Did you mean: {}?", clean_s.join(", "));
+                }
+                None
+            }
+        }
+    } else {
+        match discovery::find_repo_root(&env.cwd) {
+            Some(p) => Some((p, false)),
+            None => {
+                let _ = writeln!(
+                    err,
+                    "ares: current directory is not inside a git repository."
+                );
+                None
+            }
+        }
+    }
+}
+
+pub(super) fn cmd_park(
+    global: &Global,
+    args: &ParkArgs,
+    park: bool,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let cmd_name = if park { "park" } else { "unpark" };
+    let (cfg, _, _) = match load_config(global, env) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = writeln!(err, "ares: {e}");
+            return 1;
+        }
+    };
+    let Some((repo_root, via_repo_flag)) =
+        resolve_target_repo(&cfg, args.repo.as_deref(), cmd_name, "", env, err)
+    else {
+        return 1;
+    };
+    let repo_name = crate::redact::clean_terminal(
+        &repo_root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| repo_root.display().to_string()),
+        '?',
+    );
+    let db = match config::data_path_from(
+        env.xdg_data_home.as_deref(),
+        env.home.as_deref().and_then(Path::to_str),
+    ) {
+        Some(p) => p,
+        None => {
+            let _ = writeln!(err, "ares: cannot locate database: HOME is not set.");
+            return 1;
+        }
+    };
+
+    if !park {
+        match Store::open_read_only(&db) {
+            Ok(Some((store, ver))) if ver >= 5 => match store.is_parked(&repo_root) {
+                Ok(false) => {
+                    let _ = writeln!(out, "{repo_name} is not parked.");
+                    return 0;
+                }
+                Ok(true) => {}
+                Err(e) => {
+                    let _ = writeln!(err, "ares: could not read parked state: {e}");
+                    return 1;
+                }
+            },
+            Ok(Some(_)) | Ok(None) => {
+                let _ = writeln!(out, "{repo_name} is not parked.");
+                return 0;
+            }
+            Err(e) => {
+                let _ = writeln!(err, "ares: could not read parked state: {e}");
+                return 1;
+            }
+        }
+        return match Store::open(&db).and_then(|mut s| s.unpark_repo(&repo_root)) {
+            Ok(true) => {
+                let _ = writeln!(out, "Unparked {repo_name}.");
+                0
+            }
+            Ok(false) => {
+                let _ = writeln!(out, "{repo_name} is not parked.");
+                0
+            }
+            Err(e) => {
+                let _ = writeln!(err, "ares: could not unpark repository: {e}");
+                1
+            }
+        };
+    }
+
+    match Store::open(&db).and_then(|mut s| s.park_repo(&repo_root, env.now_secs)) {
+        Ok(true) => {
+            let _ = writeln!(out, "Parked {repo_name}.");
+        }
+        Ok(false) => {
+            let _ = writeln!(out, "{repo_name} is already parked.");
+        }
+        Err(e) => {
+            let _ = writeln!(err, "ares: could not park repository: {e}");
+            return 1;
+        }
+    }
+    if !via_repo_flag {
+        warn_if_hidden_from_discovery(&cfg, &repo_root, "parked", err);
+    }
+    0
+}
+
 pub(super) fn cmd_note(
     global: &Global,
     args: &NoteArgs,
@@ -183,64 +367,17 @@ pub(super) fn cmd_note(
         },
         None => None,
     };
-    let (repo_root, via_repo_flag) = if let Some(query) = &args.repo {
-        if cfg.scan.roots.is_empty() {
-            let _ = writeln!(
-                err,
-                "ares: no scan roots configured; add [scan] roots to look up repositories by --repo."
-            );
-            return 1;
-        }
-        let found = discovery::discover(&cfg.scan.roots, &cfg.scan_options());
-        match discovery::resolve_repo_by_name(query, &found.repos, &env.cwd) {
-            Ok(path) => (path, true),
-            Err(discovery::RepoMatchError::Ambiguous(paths)) => {
-                let clean_q = crate::redact::clean_terminal(query, '?');
-                let _ = writeln!(err, "ares: '{clean_q}' matches multiple repositories:");
-                let tail = if args.clear {
-                    " --clear".to_string()
-                } else if let Some(note_text) = &validated_note {
-                    format!(" {}", shell_quote(note_text))
-                } else {
-                    String::new()
-                };
-                for p in paths {
-                    let clean_p = crate::redact::clean_terminal(&p.display().to_string(), '?');
-                    let sel = discovery::unique_selector(&p, &found.repos, &env.cwd);
-                    let clean_sel = crate::redact::clean_terminal(&sel, '?');
-                    let _ = writeln!(err, "  {clean_p}");
-                    let _ = writeln!(
-                        err,
-                        "    try: ares note --repo {}{tail}",
-                        shell_quote(&clean_sel)
-                    );
-                }
-                return 1;
-            }
-            Err(discovery::RepoMatchError::NotFound { suggestions }) => {
-                let clean_q = crate::redact::clean_terminal(query, '?');
-                let _ = writeln!(err, "ares: no repository matching '{clean_q}'.");
-                if !suggestions.is_empty() {
-                    let clean_s: Vec<String> = suggestions
-                        .iter()
-                        .map(|s| crate::redact::clean_terminal(s, '?'))
-                        .collect();
-                    let _ = writeln!(err, "Did you mean: {}?", clean_s.join(", "));
-                }
-                return 1;
-            }
-        }
+    let tail = if args.clear {
+        " --clear".to_string()
+    } else if let Some(note_text) = &validated_note {
+        format!(" {}", shell_quote(note_text))
     } else {
-        match discovery::find_repo_root(&env.cwd) {
-            Some(p) => (p, false),
-            None => {
-                let _ = writeln!(
-                    err,
-                    "ares: current directory is not inside a git repository."
-                );
-                return 1;
-            }
-        }
+        String::new()
+    };
+    let Some((repo_root, via_repo_flag)) =
+        resolve_target_repo(&cfg, args.repo.as_deref(), "note", &tail, env, err)
+    else {
+        return 1;
     };
     let repo_name = crate::redact::clean_terminal(
         &repo_root
@@ -307,25 +444,7 @@ pub(super) fn cmd_note(
         }
         let _ = writeln!(out, "Saved note for {repo_name}.");
         if !via_repo_flag {
-            if cfg.scan.roots.is_empty() {
-                let _ = writeln!(
-                    err,
-                    "ares: note saved, but no scan roots are configured so bare `ares` won't show it yet."
-                );
-            } else {
-                let target_key = crate::store::canonical_repo_key(&repo_root);
-                let found = discovery::discover(&cfg.scan.roots, &cfg.scan_options());
-                let visible = found
-                    .repos
-                    .iter()
-                    .any(|p| crate::store::canonical_repo_key(p) == target_key);
-                if !visible {
-                    let _ = writeln!(
-                        err,
-                        "ares: note saved, but bare `ares` won't show it (repository is outside configured scan roots or skipped by discovery)."
-                    );
-                }
-            }
+            warn_if_hidden_from_discovery(&cfg, &repo_root, "note saved", err);
         }
         return 0;
     }

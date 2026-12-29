@@ -1295,7 +1295,7 @@ fn non_attention_question_still_uses_model_and_falls_back_to_measured_facts() {
         "[ai]\nmodel = \"qwen2.5:1.5b\"\nollama_port = {port}\ntimeout_secs = 5\n"
     ));
     let (c, out, err) = go(
-        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
         &s.env(),
     );
     assert_eq!(c, 1);
@@ -1589,7 +1589,7 @@ fn ask_prints_verified_statements_with_citations_and_the_note() {
     ));
 
     let (c, out, err) = go(
-        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
         &s.env(),
     );
     assert_eq!(c, 0, "{err}");
@@ -1630,7 +1630,7 @@ fn ask_prints_verified_statements_with_citations_and_the_note() {
     assert!(body["prompt"]
         .as_str()
         .unwrap()
-        .contains("QUESTION: What is neglected?\n"));
+        .contains("QUESTION: Give me a status overview.\n"));
 }
 
 #[test]
@@ -1679,7 +1679,7 @@ fn the_answer_names_the_model_that_was_used() {
     let (c, out, _) = go(
         &[
             "ask",
-            "What is neglected?",
+            "Give me a status overview.",
             "--model",
             "llama3.2:1b",
             "--root",
@@ -1725,7 +1725,7 @@ fn bad_statements_are_reported_and_good_ones_still_shown() {
     let (c, out, err) = go(
         &[
             "ask",
-            "What is neglected?",
+            "Give me a status overview.",
             "--root",
             &code_arg(&s),
             "--config",
@@ -1828,7 +1828,7 @@ fn with_aliasing_the_model_sees_only_aliases_and_the_answer_shows_real_names() {
     let (c, out, err) = go(
         &[
             "ask",
-            "What is neglected?",
+            "Give me a status overview.",
             "--alias",
             "--root",
             &code_arg(&s),
@@ -2008,7 +2008,7 @@ fn rejected_statements_stay_hidden_unless_show_rejected_is_given() {
     let (c, out, err) = go(
         &[
             "ask",
-            "What is neglected?",
+            "Give me a status overview.",
             "--root",
             &code_arg(&s),
             "--config",
@@ -2031,7 +2031,7 @@ fn rejected_statements_stay_hidden_unless_show_rejected_is_given() {
     let (_, out, err) = go(
         &[
             "ask",
-            "What is neglected?",
+            "Give me a status overview.",
             "--show-rejected",
             "--root",
             &code_arg(&s),
@@ -2302,7 +2302,7 @@ const ONE_GOOD: &str = r#"{"statements":[{"text":"old has been quiet for 277 day
 fn a_streamed_answer_prints_exactly_what_a_whole_answer_would() {
     let (s, id, _srv) = streaming_setup(ONE_GOOD, "stop");
     let (c, out, err) = go(
-        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
         &s.env(),
     );
     assert_eq!(c, 0, "{err}");
@@ -2317,7 +2317,7 @@ fn a_cut_off_answer_shows_its_finished_statements_and_says_so() {
     let cut = r#"{"statements":[{"text":"old has been quiet for 277 days since its last commit.","cites":["{ID}"]},{"text":"recent has"#;
     let (s, id, _srv) = streaming_setup(cut, "length");
     let (c, out, err) = go(
-        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
         &s.env(),
     );
     assert_eq!(c, 0, "{err}");
@@ -2339,7 +2339,7 @@ fn a_cut_off_answer_shows_its_finished_statements_and_says_so() {
 fn a_cut_off_answer_with_nothing_finished_falls_back_to_the_facts() {
     let (s, _, _srv) = streaming_setup(r#"{"statements":[{"text":"old has"#, "length");
     let (c, out, err) = go(
-        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
         &s.env(),
     );
     assert_eq!(c, 0);
@@ -2351,7 +2351,7 @@ fn a_cut_off_answer_with_nothing_finished_falls_back_to_the_facts() {
 fn on_a_terminal_the_answer_is_typed_but_the_text_is_identical() {
     let (s, _, _srv) = streaming_setup(ONE_GOOD, "stop");
     let (_, plain, _) = go(
-        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
         &s.env(),
     );
 
@@ -2360,7 +2360,7 @@ fn on_a_terminal_the_answer_is_typed_but_the_text_is_identical() {
     env.stdout_is_tty = true;
     let t = std::time::Instant::now();
     let (c, typed, err) = go(
-        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
         &env,
     );
     let took = t.elapsed();
@@ -2385,7 +2385,7 @@ fn animation_can_be_turned_off_and_is_off_when_output_is_not_a_terminal() {
     env.stdout_is_tty = true;
     let t = std::time::Instant::now();
     let (c, out, _) = go(
-        &["ask", "What is neglected?", "--root", &code_arg(&s)],
+        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
         &env,
     );
     assert_eq!(c, 0);

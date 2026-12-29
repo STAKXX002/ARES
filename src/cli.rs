@@ -30,6 +30,8 @@ pub enum Command {
     Recent(ReposArgs),
     Ask(AskArgs),
     Note(NoteArgs),
+    Park(ParkArgs),
+    Unpark(ParkArgs),
     Index(ReposArgs),
     FilesSearch(SearchArgs),
     FilesDuplicates(DuplicatesArgs),
@@ -128,6 +130,13 @@ pub struct ReposArgs {
     pub interval: Option<u64>,
 }
 
+/// Arguments of `ares park` and `ares unpark`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ParkArgs {
+    /// Optional repository selector (name, unique prefix, full/relative path, or trailing path).
+    pub repo: Option<String>,
+}
+
 /// Arguments of `ares note`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoteArgs {
@@ -200,6 +209,8 @@ pub const COMMANDS: &[&str] = &[
     "recent",
     "ask",
     "note",
+    "park",
+    "unpark",
     "index",
     "files",
     "service",
@@ -487,6 +498,20 @@ const SPECS: &[CommandSpec] = &[
         subcommands: &[],
     },
     CommandSpec {
+        name: "park",
+        synopsis: "[-r|--repo NAME]",
+        summary: "Mark a repository as deliberately on hold so it is never called stale or neglected (conflicts, uncommitted, and unpushed work still show)",
+        flags: &[F_REPO],
+        subcommands: &[],
+    },
+    CommandSpec {
+        name: "unpark",
+        synopsis: "[-r|--repo NAME]",
+        summary: "Remove the parked marker from a repository",
+        flags: &[F_REPO],
+        subcommands: &[],
+    },
+    CommandSpec {
         name: "index",
         synopsis: "[--root PATH]... [PATH]...",
         summary: "Index files under configured roots into ares's database",
@@ -651,6 +676,8 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
             )?),
             "ask" => Command::Ask(parse_ask(&rest[1..])?),
             "note" => Command::Note(parse_note(&rest[1..])?),
+            "park" => Command::Park(parse_park(&rest[1..], "park")?),
+            "unpark" => Command::Unpark(parse_park(&rest[1..], "unpark")?),
             "index" => Command::Index(parse_scan_args(&rest[1..], "index", Allowed::NONE)?),
             "files" => parse_files(&rest[1..])?,
             "service" => parse_service(&rest[1..])?,
@@ -682,6 +709,33 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
     };
 
     Ok(Invocation { global, command })
+}
+
+fn parse_park(args: &[String], cmd: &str) -> Result<ParkArgs, CliError> {
+    let mut out = ParkArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if let Some(v) =
+            take_value(a, "--repo", args, &mut i)?.or(take_value(a, "-r", args, &mut i)?)
+        {
+            if v.trim().is_empty() {
+                return Err(cli_err("--repo needs a non-empty name"));
+            }
+            if out.repo.is_some() {
+                return Err(cli_err("--repo may only be given once"));
+            }
+            out.repo = Some(v);
+        } else if a.starts_with('-') && a.len() > 1 {
+            return Err(cli_err(format!("unknown option '{a}' for '{cmd}'")));
+        } else {
+            return Err(cli_err(format!(
+                "unexpected argument '{a}' for '{cmd}' (use --repo NAME to choose a repository)"
+            )));
+        }
+        i += 1;
+    }
+    Ok(out)
 }
 
 fn parse_note(args: &[String]) -> Result<NoteArgs, CliError> {

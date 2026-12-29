@@ -37,7 +37,7 @@ fn broken(name: &str) -> RepoReport {
 fn fresh_database_is_at_the_current_schema_version() {
     let s = Store::open_in_memory().unwrap();
     assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 4);
+    assert_eq!(SCHEMA_VERSION, 5);
 }
 
 #[test]
@@ -693,7 +693,7 @@ fn v3_database_upgrades_to_v4_preserving_notes_and_open_read_only_stays_v3() {
     assert_eq!(fs::read(&db).unwrap(), before);
 
     let mut s = Store::open(&db).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 4);
+    assert_eq!(s.schema_version().unwrap(), 5);
     assert_eq!(
         s.get_note(Path::new("/r/webshop")).unwrap().as_deref(),
         Some("kept")

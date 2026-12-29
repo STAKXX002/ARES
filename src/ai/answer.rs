@@ -251,6 +251,9 @@ fn verdict_for(s: &Statement, facts: &Facts, names: &[String]) -> Verdict {
             "mentioned the number {n}, which is not in the cited facts"
         ));
     }
+    if let Some(label) = parked_called_neglected(&s.text, &named, &covered, facts) {
+        return Verdict::Rejected(label.to_string());
+    }
     if let Some(label) = mismatched_claim(&s.text, &cited) {
         return Verdict::Rejected(format!(
             "claimed {label}, which does not match the cited facts"
@@ -282,6 +285,42 @@ fn fact_matches(f: &Fact, kinds: &[Kind], pred_phrases: &[&str]) -> bool {
     }
     let pred = f.predicate.to_ascii_lowercase();
     has_any(&pred, pred_phrases)
+}
+
+/// Words asserting that a repository is quiet, stale, or neglected.
+const QUIET_OR_NEGLECTED_WORDS: &[&str] = &[
+    "quiet",
+    "stale",
+    "inactive",
+    "neglected",
+    "abandoned",
+    "no commit in",
+    "no commits for",
+];
+
+/// Reject any statement that calls a parked repository quiet, stale, or
+/// neglected, regardless of which fact it cites (including `no commits` or
+/// `uncommitted` facts on that same repository).
+fn parked_called_neglected(
+    text: &str,
+    named: &[usize],
+    covered: &HashSet<usize>,
+    facts: &Facts,
+) -> Option<&'static str> {
+    let low = text.to_ascii_lowercase();
+    if !has_any(&low, QUIET_OR_NEGLECTED_WORDS) {
+        return None;
+    }
+    let touches_parked = facts.facts.iter().any(|f| {
+        f.kind == Kind::Parked
+            && f.subject
+                .is_some_and(|i| named.contains(&i) || covered.contains(&i))
+    });
+    if touches_parked {
+        Some("called a parked repository neglected or stale")
+    } else {
+        None
+    }
 }
 
 /// Return a short label if the statement asserts a specific issue category
@@ -337,6 +376,18 @@ fn mismatched_claim(text: &str, cited: &[&Fact]) -> Option<&'static str> {
             ],
             &[Kind::Quiet],
             &["quiet"],
+        ),
+        (
+            "neglected status",
+            &["neglected", "abandoned"],
+            &[Kind::Quiet, Kind::NoCommits],
+            &["quiet"],
+        ),
+        (
+            "parked status",
+            &["parked", "on hold"],
+            &[Kind::Parked],
+            &["parked"],
         ),
         (
             "open pull requests",

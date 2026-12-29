@@ -122,6 +122,13 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (path, kind)
     ) WITHOUT ROWID;
     ",
+    // Version 5: standalone parked repositories (deliberately on hold).
+    "
+    CREATE TABLE parked_repos (
+        path      TEXT    PRIMARY KEY,
+        parked_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    ",
 ];
 
 /// Maximum number of characters allowed in a repository next-step note.
@@ -522,6 +529,51 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Return all parked repository keys (canonical paths).
+    pub fn load_parked(&self) -> Result<std::collections::HashSet<String>, StoreError> {
+        let mut stmt = self.conn.prepare("SELECT path FROM parked_repos")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = std::collections::HashSet::new();
+        for row in rows {
+            out.insert(canonical_repo_key(Path::new(&row?)));
+        }
+        Ok(out)
+    }
+
+    /// Return whether `path` is parked (matched by canonical path).
+    pub fn is_parked(&self, path: &Path) -> Result<bool, StoreError> {
+        let key = canonical_repo_key(path);
+        match self.conn.query_row(
+            "SELECT 1 FROM parked_repos WHERE path = ?1",
+            params![key],
+            |_| Ok(()),
+        ) {
+            Ok(()) => Ok(true),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+            Err(e) => Err(StoreError::Sqlite(e)),
+        }
+    }
+
+    /// Mark `path` as parked (canonical path). Returns true if newly parked.
+    pub fn park_repo(&mut self, path: &Path, at: u64) -> Result<bool, StoreError> {
+        let key = canonical_repo_key(path);
+        let changed = self.conn.execute(
+            "INSERT INTO parked_repos (path, parked_at) VALUES (?1, ?2)
+             ON CONFLICT(path) DO NOTHING",
+            params![key, at as i64],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Remove `path` from parked repositories. Returns true if it was parked.
+    pub fn unpark_repo(&mut self, path: &Path) -> Result<bool, StoreError> {
+        let key = canonical_repo_key(path);
+        let changed = self
+            .conn
+            .execute("DELETE FROM parked_repos WHERE path = ?1", params![key])?;
+        Ok(changed > 0)
     }
 
     #[cfg(test)]

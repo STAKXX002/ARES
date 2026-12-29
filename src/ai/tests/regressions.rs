@@ -110,6 +110,7 @@ fn eval_facts() -> Facts {
         ],
         no_commits: vec!["scratch-empty".into()],
         unreadable: Vec::new(),
+        ..StaleReport::default()
     };
 
     build_with(&reports, &stale, None, Some(&origins))

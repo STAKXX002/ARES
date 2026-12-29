@@ -1,5 +1,5 @@
 use super::github::online_activity;
-use super::{prepare, Env, StderrProgress, GH_TIMEOUT};
+use super::{load_parked_set, prepare, Env, StderrProgress, GH_TIMEOUT};
 use crate::ai::ask as ai_ask;
 use crate::ai::ollama::{Ollama, Settings as OllamaSettings};
 use crate::ai::payload;
@@ -11,7 +11,8 @@ use crate::gh;
 use crate::history;
 use crate::repo::{self, Remote};
 use crate::stale;
-use crate::store::Store;
+use crate::store::{canonical_repo_key, Store};
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -35,6 +36,8 @@ pub(super) fn cmd_ask(
     let model = args.model.clone().unwrap_or_else(|| p.cfg.ai.model.clone());
     let question = args.question.as_deref().unwrap_or("");
     let is_attn = attention::is_attention_question(question);
+    let is_neglected = stale::is_neglected_question(question);
+    let is_instant = is_attn || is_neglected;
 
     let started = Instant::now();
     let timeout = p.cfg.git_timeout();
@@ -70,13 +73,36 @@ pub(super) fn cmd_ask(
         reports.push(rep);
         remotes.push(remote);
     }
-    let stale_report = stale::classify(&paired, env.now_secs, p.cfg.stale.days);
     let scanned = started.elapsed();
 
     let origins: Vec<repo::Origin> = remotes
         .iter()
         .map(|r| repo::origin_of(&r.remote, &p.cfg.github.accounts))
         .collect();
+    let parked_keys = load_parked_set(env, err);
+    let parked_flags: Vec<bool> = reports
+        .iter()
+        .map(|r| parked_keys.contains(&canonical_repo_key(&r.path)))
+        .collect();
+    let parked_paths: HashSet<&Path> = reports
+        .iter()
+        .zip(&parked_flags)
+        .filter(|(_, &parked)| parked)
+        .map(|(r, _)| r.path.as_path())
+        .collect();
+    let other_paths: HashSet<&Path> = reports
+        .iter()
+        .zip(&origins)
+        .filter(|(_, &origin)| origin == repo::Origin::Other)
+        .map(|(r, _)| r.path.as_path())
+        .collect();
+    let stale_report = stale::classify_with_exclusions(
+        &paired,
+        env.now_secs,
+        p.cfg.stale.days,
+        &parked_paths,
+        &other_paths,
+    );
     if p.cfg.github.accounts.is_empty()
         && remotes
             .iter()
@@ -135,13 +161,14 @@ pub(super) fn cmd_ask(
         .and_then(|store| store.snapshots_since(0).ok())
         .map(|scans| history::dirty_days_for(&reports, &scans, env.now_secs));
 
-        let f = facts::build_full(
+        let f = facts::build_with_parked(
             &reports,
             &stale_report,
             online.as_deref(),
             Some(&origins),
             unread_notifications,
             dirty_days.as_deref(),
+            Some(&parked_flags),
         );
         let p = payload::build(question, &f, &opts);
         (f, p)
@@ -153,16 +180,26 @@ pub(super) fn cmd_ask(
     }
 
     let style = env.style();
-    if is_attn && !args.explain {
-        let _ = write!(out, "{}", attention::render_styled(&attn_report, style));
+    if is_instant {
+        // Print and flush the instant answer immediately (before waiting on Ollama if --explain).
+        if is_attn {
+            let _ = write!(out, "{}", attention::render_styled(&attn_report, style));
+        } else {
+            let stale_opts = crate::render::RenderOptions {
+                voice: p.voice,
+                day: env.now_secs / 86_400,
+                dirty_only: false,
+            };
+            let _ = write!(
+                out,
+                "{}",
+                crate::render::stale(&stale_report, &p.found.errors, &stale_opts)
+            );
+        }
         let _ = out.flush();
-        return 0;
-    }
-
-    if is_attn {
-        // Print and flush the ranked list immediately before waiting on Ollama.
-        let _ = write!(out, "{}", attention::render_styled(&attn_report, style));
-        let _ = out.flush();
+        if !args.explain {
+            return 0;
+        }
     }
 
     if model.is_empty() {
@@ -175,7 +212,7 @@ pub(super) fn cmd_ask(
             err,
             "`ollama list` shows the models installed on this machine."
         );
-        if !is_attn {
+        if !is_instant {
             let _ = write!(out, "{}", ai_ask::render_facts(&facts));
         }
         return 1;
@@ -236,7 +273,7 @@ pub(super) fn cmd_ask(
         &ollama,
         &mut |c| {
             if let Some(line) = ai_ask::render_statement(c, &facts, args.alias) {
-                if is_attn && !header_printed {
+                if is_instant && !header_printed {
                     let _ = out.write_all(summary_header.as_bytes());
                     header_printed = true;
                 }
@@ -261,7 +298,7 @@ pub(super) fn cmd_ask(
                     "ares: the model's answer was cut off; only its finished statements are shown."
                 );
             }
-            if is_attn && !header_printed {
+            if is_instant && !header_printed {
                 let _ = out.write_all(summary_header.as_bytes());
             }
             let tail = ai_ask::render_tail(
@@ -287,8 +324,13 @@ pub(super) fn cmd_ask(
                     ai_ask::render_rejections(&rejected, &facts, args.alias)
                 );
             }
-            if is_attn {
-                let _ = writeln!(err, "ares: ranked attention list was shown above.");
+            if is_instant {
+                let label = if is_attn {
+                    "ranked attention"
+                } else {
+                    "neglected"
+                };
+                let _ = writeln!(err, "ares: {label} list was shown above.");
             } else {
                 let _ = writeln!(err, "ares: showing the measured facts instead.");
                 let _ = write!(out, "{}", ai_ask::render_facts(&facts));

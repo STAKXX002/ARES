@@ -44,6 +44,7 @@ pub enum Kind {
     GitHubUnavailable,
     Quiet,
     NoCommits,
+    Parked,
 }
 
 impl Kind {
@@ -66,6 +67,7 @@ impl Kind {
             Kind::GitHubUnavailable => "github_unavailable",
             Kind::Quiet => "quiet",
             Kind::NoCommits => "no_commits",
+            Kind::Parked => "parked",
         }
     }
 }
@@ -340,6 +342,7 @@ pub fn build_all(
 
 /// Like [`build_all`], optionally adding stored history facts ("has been dirty
 /// for N days") per repository (numbers only).
+#[cfg(test)]
 pub fn build_full(
     reports: &[RepoReport],
     stale: &StaleReport,
@@ -348,7 +351,31 @@ pub fn build_full(
     unread_notifications: Option<usize>,
     dirty_days: Option<&[Option<u64>]>,
 ) -> Facts {
+    build_with_parked(
+        reports,
+        stale,
+        online,
+        origins,
+        unread_notifications,
+        dirty_days,
+        None,
+    )
+}
+
+/// Like [`build_full`], also knowing which repositories are parked on hold.
+/// Parked repos emit a `parked` fact and omit `quiet`, while keeping local
+/// work (`conflicted`, `uncommitted`, `unpushed`, `behind`) and online facts.
+pub fn build_with_parked(
+    reports: &[RepoReport],
+    stale: &StaleReport,
+    online: Option<&[Option<Result<Activity, String>>]>,
+    origins: Option<&[Origin]>,
+    unread_notifications: Option<usize>,
+    dirty_days: Option<&[Option<u64>]>,
+    parked: Option<&[bool]>,
+) -> Facts {
     let other = |i: usize| origins.and_then(|o| o.get(i)).copied() == Some(Origin::Other);
+    let is_parked = |i: usize| parked.and_then(|p| p.get(i)).copied().unwrap_or(false);
     let names = unique_names(reports);
     let mut raw: Vec<Raw> = vec![
         (
@@ -380,6 +407,13 @@ pub fn build_full(
                 ));
             }
         }
+        if is_parked(i) {
+            raw.push((
+                Kind::Parked,
+                Some(i),
+                "is parked (deliberately on hold).".to_string(),
+            ));
+        }
         if other(i) {
             raw.push((
                 Kind::OtherAccount,
@@ -397,7 +431,10 @@ pub fn build_full(
         .map(|(i, r)| (r.path.as_path(), i))
         .collect();
     for item in &stale.inactive {
-        if let Some(&i) = by_path.get(item.path.as_path()).filter(|&&i| !other(i)) {
+        if let Some(&i) = by_path
+            .get(item.path.as_path())
+            .filter(|&&i| !other(i) && !is_parked(i))
+        {
             raw.push((
                 Kind::Quiet,
                 Some(i),

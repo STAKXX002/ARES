@@ -441,6 +441,15 @@ pub fn stale(
             report.inactive.len(),
             report.days
         );
+        if !report.parked.is_empty() {
+            head.push_str(&format!(", {} parked", report.parked.len()));
+        }
+        if !report.other_account.is_empty() {
+            head.push_str(&format!(
+                ", {} from other accounts",
+                report.other_account.len()
+            ));
+        }
         if !report.no_commits.is_empty() {
             head.push_str(&format!(
                 ", {} without any commits",
@@ -489,6 +498,8 @@ pub fn stale(
     }
 
     let extra = [
+        ("parked:", &report.parked),
+        ("other accounts:", &report.other_account),
         ("no commits yet:", &report.no_commits),
         ("unreadable:", &report.unreadable),
     ];

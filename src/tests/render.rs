@@ -821,6 +821,7 @@ fn stale_sample() -> StaleReport {
         inactive: vec![item("old", 300, 0, 0), item("mid", 120, 3, 2)],
         no_commits: vec!["fresh".into()],
         unreadable: vec!["broken".into()],
+        ..StaleReport::default()
     }
 }
 
@@ -899,6 +900,7 @@ fn stale_lists_are_truncated_and_names_are_sanitized() {
         inactive: vec![item("ev\x1b[2Jil", 200, 0, 0)],
         no_commits: vec!["no\x07pe".into()],
         unreadable: vec!["bad\x1bname".into()],
+        ..StaleReport::default()
     };
     for v in Voice::ALL {
         let out = stale(&evil, &[], &opts(v, false));

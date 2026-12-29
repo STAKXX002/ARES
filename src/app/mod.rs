@@ -116,6 +116,8 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::Recent(r) => repos::cmd_recent(&inv.global, &r, env, out, err),
         Command::Ask(a) => ask::cmd_ask(&inv.global, &a, env, out, err),
         Command::Note(n) => today::cmd_note(&inv.global, &n, env, out, err),
+        Command::Park(p) => today::cmd_park(&inv.global, &p, true, env, out, err),
+        Command::Unpark(p) => today::cmd_park(&inv.global, &p, false, env, out, err),
         Command::Index(r) => files::cmd_index(&inv.global, &r, env, out, err),
         Command::FilesSearch(s) => files::cmd_files_search(&inv.global, &s, env, out, err),
         Command::FilesDuplicates(d) => files::cmd_files_duplicates(&inv.global, &d, env, out, err),
@@ -265,6 +267,28 @@ pub(super) fn scan(
         reports,
         errors: p.found.errors,
     })
+}
+
+pub(super) fn load_parked_set(env: &Env, err: &mut dyn Write) -> std::collections::HashSet<String> {
+    let Some(db) = config::data_path_from(
+        env.xdg_data_home.as_deref(),
+        env.home.as_deref().and_then(Path::to_str),
+    ) else {
+        return std::collections::HashSet::new();
+    };
+    match crate::store::Store::open_read_only(&db) {
+        Ok(Some((store, ver))) if ver >= 5 => store.load_parked().unwrap_or_else(|e| {
+            let msg = crate::redact::clean_terminal(&e.to_string(), ' ');
+            let _ = writeln!(err, "ares: warning: could not read parked list: {msg}");
+            std::collections::HashSet::new()
+        }),
+        Ok(Some(_)) | Ok(None) => std::collections::HashSet::new(),
+        Err(e) => {
+            let msg = crate::redact::clean_terminal(&e.to_string(), ' ');
+            let _ = writeln!(err, "ares: warning: could not read parked list: {msg}");
+            std::collections::HashSet::new()
+        }
+    }
 }
 
 pub(super) fn plural_repos(n: usize) -> String {

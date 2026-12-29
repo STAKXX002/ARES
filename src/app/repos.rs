@@ -1,4 +1,4 @@
-use super::{load_config, plural_repos, prepare, scan, Env, StderrProgress};
+use super::{load_config, load_parked_set, plural_repos, prepare, scan, Env, StderrProgress};
 use crate::cli::{Global, ReposArgs};
 use crate::config;
 use crate::render::{self, RenderOptions};
@@ -240,7 +240,15 @@ pub(super) fn cmd_stale(
         progress.finish();
         res
     };
-    let report = stale::classify(&paired, env.now_secs, days);
+    let parked_keys = load_parked_set(env, err);
+    let parked_paths: std::collections::HashSet<&Path> = paired
+        .iter()
+        .filter(|(r, _)| parked_keys.contains(&crate::store::canonical_repo_key(&r.path)))
+        .map(|(r, _)| r.path.as_path())
+        .collect();
+    let empty_other = std::collections::HashSet::new();
+    let report =
+        stale::classify_with_exclusions(&paired, env.now_secs, days, &parked_paths, &empty_other);
     let opts = RenderOptions {
         voice: p.voice,
         day: env.now_secs / 86_400,
