@@ -1,100 +1,116 @@
 use crate::ai::intent::{
-    build_prompt, de_alias_name, parse, render_read_as, schema, Intent, RankDirection, RankMetric,
+    build_prompt, de_alias_name, parse, parse_detailed, render_read_as, schema, Intent,
+    RankDirection, RankMetric,
 };
 
 #[test]
-fn schema_requires_closed_fields_and_expected_enums() {
+fn schema_has_two_closed_fields_action_and_repo() {
     let s = schema();
     assert_eq!(s["additionalProperties"], false);
+    assert_eq!(s["required"], serde_json::json!(["action", "repo"]));
+    assert!(s["properties"]["confident"].is_null());
     assert_eq!(
-        s["required"],
-        serde_json::json!(["intent", "repo", "metric", "direction", "confident"])
+        s["properties"]["action"]["enum"],
+        serde_json::json!([
+            "repo_status",
+            "most_commits",
+            "fewest_commits",
+            "newest",
+            "oldest",
+            "most_uncommitted",
+            "fewest_uncommitted",
+            "neglected",
+            "attention",
+            "unsupported"
+        ])
     );
 }
 
 #[test]
-fn parse_accepts_every_valid_intent_and_arguments() {
+fn parse_accepts_every_action_and_ignores_repo_unless_repo_status() {
     assert_eq!(
-        parse(
-            r#"{"intent":"repo_status","repo":"webshop","metric":null,"direction":null,"confident":true}"#
-        ),
+        parse(r#"{"action":"repo_status","repo":"webshop"}"#),
         Intent::RepoStatus {
             name: "webshop".into()
         }
     );
     assert_eq!(
-        parse(
-            r#"{"intent":"rank","repo":null,"metric":"commits","direction":"highest","confident":true}"#
-        ),
+        parse(r#"{"action":"most_commits","repo":"ignored-name"}"#),
         Intent::Rank {
             metric: RankMetric::Commits,
             direction: RankDirection::Highest,
         }
     );
     assert_eq!(
-        parse(
-            r#"{"intent":"rank","repo":null,"metric":"last_commit","direction":"lowest","confident":true}"#
-        ),
+        parse(r#"{"action":"fewest_commits","repo":null}"#),
+        Intent::Rank {
+            metric: RankMetric::Commits,
+            direction: RankDirection::Lowest,
+        }
+    );
+    assert_eq!(
+        parse(r#"{"action":"newest","repo":"ignored"}"#),
+        Intent::Rank {
+            metric: RankMetric::LastCommit,
+            direction: RankDirection::Highest,
+        }
+    );
+    assert_eq!(
+        parse(r#"{"action":"oldest","repo":null}"#),
         Intent::Rank {
             metric: RankMetric::LastCommit,
             direction: RankDirection::Lowest,
         }
     );
     assert_eq!(
-        parse(
-            r#"{"intent":"rank","repo":null,"metric":"uncommitted","direction":"highest","confident":true}"#
-        ),
+        parse(r#"{"action":"most_uncommitted","repo":null}"#),
         Intent::Rank {
             metric: RankMetric::Uncommitted,
             direction: RankDirection::Highest,
         }
     );
     assert_eq!(
-        parse(
-            r#"{"intent":"neglected","repo":null,"metric":null,"direction":null,"confident":true}"#
-        ),
+        parse(r#"{"action":"fewest_uncommitted","repo":"ignored"}"#),
+        Intent::Rank {
+            metric: RankMetric::Uncommitted,
+            direction: RankDirection::Lowest,
+        }
+    );
+    assert_eq!(
+        parse(r#"{"action":"neglected","repo":"ignored"}"#),
         Intent::Neglected
     );
     assert_eq!(
-        parse(
-            r#"{"intent":"attention","repo":null,"metric":null,"direction":null,"confident":true}"#
-        ),
+        parse(r#"{"action":"attention","repo":"ignored"}"#),
         Intent::Attention
     );
     assert_eq!(
-        parse(
-            r#"{"intent":"unsupported","repo":null,"metric":null,"direction":null,"confident":true}"#
-        ),
+        parse(r#"{"action":"unsupported","repo":"ignored"}"#),
         Intent::Unsupported
     );
 }
 
 #[test]
-fn parse_rejects_unsure_invalid_extra_or_mismatched_outputs() {
-    for bad in [
-        "not json",
-        r#"{}"#,
-        // confident = false
-        r#"{"intent":"neglected","repo":null,"metric":null,"direction":null,"confident":false}"#,
-        // missing field
-        r#"{"intent":"neglected","repo":null,"metric":null,"direction":null}"#,
-        // extra field
-        r#"{"intent":"neglected","repo":null,"metric":null,"direction":null,"confident":true,"extra":1}"#,
-        // empty repo name
-        r#"{"intent":"repo_status","repo":"   ","metric":null,"direction":null,"confident":true}"#,
-        // repo_status with metric set
-        r#"{"intent":"repo_status","repo":"webshop","metric":"commits","direction":null,"confident":true}"#,
-        // rank with repo set
-        r#"{"intent":"rank","repo":"webshop","metric":"commits","direction":"highest","confident":true}"#,
-        // rank with unknown metric
-        r#"{"intent":"rank","repo":null,"metric":"stars","direction":"highest","confident":true}"#,
-        // rank with null direction
-        r#"{"intent":"rank","repo":null,"metric":"commits","direction":null,"confident":true}"#,
-        // attention with non-null repo
-        r#"{"intent":"attention","repo":"webshop","metric":null,"direction":null,"confident":true}"#,
-        // unknown intent
-        r#"{"intent":"delete_repo","repo":null,"metric":null,"direction":null,"confident":true}"#,
+fn parse_rejects_invalid_extra_or_missing_repo_for_repo_status() {
+    for (bad, want_reason) in [
+        ("not json", "invalid JSON"),
+        (r#"{}"#, "expected exactly keys action and repo"),
+        (
+            r#"{"action":"neglected","repo":null,"extra":1}"#,
+            "expected exactly keys action and repo",
+        ),
+        (r#"{"action":123,"repo":null}"#, "action must be a string"),
+        (
+            r#"{"action":"repo_status","repo":null}"#,
+            "repo_status requires a non-empty repo string",
+        ),
+        (
+            r#"{"action":"repo_status","repo":"   "}"#,
+            "repo_status requires a non-empty repo string",
+        ),
+        (r#"{"action":"delete_repo","repo":null}"#, "unknown action"),
     ] {
+        assert_eq!(parse_detailed(bad), Err(want_reason), "bad input: {bad}");
         assert_eq!(parse(bad), Intent::Unsupported, "bad input: {bad}");
     }
 }

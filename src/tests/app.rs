@@ -3566,9 +3566,7 @@ fn routed_repo_status_and_alias_keep_notes_and_real_names_local() {
         0
     );
 
-    let srv = FakeHttp::serve(vec![generate(
-        r#"{"intent":"repo_status","repo":"R1","metric":null,"direction":null,"confident":true}"#,
-    )]);
+    let srv = FakeHttp::serve(vec![generate(r#"{"action":"repo_status","repo":"R1"}"#)]);
     s.write_config(&format!(
         "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
         s.code().display(),
@@ -3586,7 +3584,7 @@ fn routed_repo_status_and_alias_keep_notes_and_real_names_local() {
         .to_string();
     assert!(!prompt.contains("webshop"), "{prompt}");
     assert!(!prompt.contains("LOCAL_ONLY_NOTE"), "{prompt}");
-    assert!(request_body(&srv, 0)["format"]["properties"]["intent"].is_object());
+    assert!(request_body(&srv, 0)["format"]["properties"]["action"].is_object());
 }
 
 #[test]
@@ -3616,9 +3614,7 @@ fn routed_rank_commits_excludes_other_accounts_handles_ties_and_unreadable() {
         ],
     );
 
-    let srv = FakeHttp::serve(vec![generate(
-        r#"{"intent":"rank","repo":null,"metric":"commits","direction":"highest","confident":true}"#,
-    )]);
+    let srv = FakeHttp::serve(vec![generate(r#"{"action":"most_commits","repo":null}"#)]);
     s.write_config(&format!(
         "[scan]\nroots = [\"{}\"]\n[github]\naccounts = [\"me\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
         s.code().display(),
@@ -3650,8 +3646,8 @@ fn routed_invalid_unsure_and_unknown_repo_become_unsupported() {
 
     for reply in [
         "not valid json at all",
-        r#"{"intent":"attention","repo":null,"metric":null,"direction":null,"confident":false}"#,
-        r#"{"intent":"repo_status","repo":"missing-repo","metric":null,"direction":null,"confident":true}"#,
+        r#"{"action":"attention","repo":null,"extra":true}"#,
+        r#"{"action":"repo_status","repo":"missing-repo"}"#,
     ] {
         let srv = FakeHttp::serve(vec![generate(reply)]);
         s.write_config(&format!(
@@ -3676,9 +3672,7 @@ fn routed_rank_explain_rejects_made_up_maximum_commits_claim() {
     commit_at(&b, "c1", now - 300);
 
     let srv = FakeHttp::serve(vec![
-        generate(
-            r#"{"intent":"rank","repo":null,"metric":"commits","direction":"highest","confident":true}"#,
-        ),
+        generate(r#"{"action":"most_commits","repo":null}"#),
         generate(&reply_json(&[(
             "webshop has the maximum commits (3).",
             &["F1"],
