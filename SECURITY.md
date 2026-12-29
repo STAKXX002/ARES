@@ -85,12 +85,21 @@ contact GitHub, through your own `gh` login.
   (temperature 0, fixed seed).
 - **Aliasing.** `--alias` replaces repository names with `R1`, `R2`, ... in
   the payload and restores real names only on your machine.
-- **Verification.** Streaming statements are checked before display and
-  dropped if any cited id is missing, any number is absent from cited facts,
-  a named repo is not the subject of a cited fact, a repo-fact citation names
-  no repo, or the claim category does not match cited fact kinds. Uncited
-  statements may not contain numbers or repo names and are marked inferred. If
-  nothing verifies, measured facts are printed instead.
+- **Verification.** Streaming `--explain` statements are filtered before
+  display and dropped if any cited id is missing, any number is absent from
+  cited facts, a named repo is not the subject of a cited fact, a repo-fact
+  citation names no repo, a claim category does not match cited fact kinds, a
+  parked repo is called quiet/stale/neglected, or a comparison/superlative
+  (such as `most`, `fewest`, `largest`, `oldest`, `maximum`) is absent from
+  cited facts. Overall meaning is not verified, and output states that
+  plainly. Uncited statements may not contain numbers or repo names and are
+  marked inferred. When the facts cannot answer a question, ARES says so
+  plainly.
+- **Intent routing.** Non-shortcut `ares ask` questions send only the
+  question and sanitized repo names (aliased with `--alias`, never notes or
+  file contents) to Ollama under a closed JSON schema. Invalid, truncated, or
+  unsure output becomes `unsupported`. Code validates repo names and computes
+  every answer.
 - **Read-only.** `ares ask` writes nothing to disk or the database and never
   executes model output.
 
@@ -99,8 +108,9 @@ Remaining risks:
 - A directory name is attacker-influenced text read by the model (for example,
   prompt-injection text). Escaping, data framing, lack of tools, and
   verification limit the impact to a misleading summary.
-- Verification is mechanical. It catches wrong numbers, bad citations, and
-  wrong-repo or mismatched claims, not poor phrasing or omitted items.
+- Verification is mechanical. It catches wrong numbers, bad citations,
+  wrong-repo or mismatched claims, and ungrounded superlatives, not overall
+  meaning, poor phrasing, or omitted items.
 
 ## Database, watch, alerts, and service
 

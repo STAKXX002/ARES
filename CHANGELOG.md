@@ -28,6 +28,18 @@
 - Background `watch` (offline only), hardened systemd user unit management
   (`service print-unit | install | uninstall`), and opt-in desktop alerts via
   `notify-send` (`[alerts]`, `alert_state` schema v4, `ares alerts test`).
+- `ares ask -r` / `--repo <selector>` for instant single-repository status
+  from code (branch, conflicts, uncommitted, unpushed, behind, last commit,
+  commits on local branches via `git rev-list --count --branches`, parked
+  state, and local note) with no model call unless `--explain` is passed, and
+  executable `try: ares ask --repo <selector>` disambiguation lines.
+- JSON-schema intent router for non-shortcut `ares ask` questions
+  (`repo_status`, `rank`, `neglected`, `attention`, `unsupported`), with a
+  `Read as:` line, strict validation (invalid/unsure becomes `unsupported`),
+  and code-computed rankings excluding other-account clones.
+- `scripts/eval-routing.sh` (out of CI) to score 30 varied phrasings against
+  a real local Ollama model, separating `unsupported` from wrong routes and
+  reporting time per question.
 - `ares park` and `ares unpark` (with `--repo` / `-r`, matching like `note`),
   stored in a standalone `parked_repos` table (schema v5). Parked repos are
   never called stale or neglected (and AI facts mark them parked), while
@@ -39,7 +51,11 @@
 - `ares ask` prints the deterministic list immediately for attention questions
   and neglected/stale questions (excluding parked repos and `[github] accounts`
   other-account clones), and calls Ollama only when `--explain` is passed.
-  Verification rejects calling any parked repo quiet, stale, or neglected.
+  Verification rejects calling any parked repo quiet, stale, or neglected, and
+  rejects ungrounded comparisons and superlatives (such as `most`, `fewest`,
+  `largest`, `oldest`, `maximum`). Summary wording and docs now state plainly
+  that ids, numbers, repo names, and claim words are matched rather than
+  claiming meaning is checked, and cannot-answer replies are stated plainly.
 - Shared 80-column table styling across `repos`, `github`, `ask`, and bare
   `ares` (`NO_COLOR` disables colour only; untrusted text is sanitized before
   colour; behind-only other-account clones are omitted from attention lists).

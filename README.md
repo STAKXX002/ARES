@@ -85,6 +85,7 @@ ares changes                  # compare the last two recorded scans
 ares github --online          # opt-in GitHub PR, issue, CI, and fetch check
 ares ask "what needs attention?"          # instant ranked list, no Ollama
 ares ask "which repos are neglected?"     # instant stale/neglected list, no Ollama
+ares ask --repo webshop                   # single-repo status from code, no Ollama
 ares ask "what is neglected?" --dry-run   # inspect exact local AI payload
 ares help                     # full usage (unchanged)
 ```

@@ -8,10 +8,28 @@ separately) immediately without waiting for Ollama. The same instant path
 handles neglected/stale questions (such as "which repos are neglected?" or
 "what repos are stale?"), showing the deterministic stale report with parked
 repositories and clones of other accounts (`[github] accounts`) separated into
-their own lines. Pass `--explain` to also ask a local model through
-[Ollama](https://ollama.com) to word the list; nothing leaves your computer.
-Other questions still use Ollama by default, and print the measured facts if
-Ollama is unavailable.
+their own lines. With `--repo NAME` (or `-r NAME`), `ares ask` prints one
+repository's status directly from code (including its local note and commit
+count on local branches) with no model call.
+
+For any other question, `ares ask` sends only the question and sanitized
+repository names (aliased as `R1`, `R2`, ... with `--alias`) to local
+[Ollama](https://ollama.com) with a strict JSON schema. The model returns only
+an intent and typed arguments:
+
+- `repo_status(name)` (validated against discovered repositories; ambiguous
+  names print `try: ares ask --repo <selector>` commands)
+- `rank(commits | last_commit | uncommitted, highest | lowest)` (other-account
+  clones are excluded from rankings)
+- `neglected`
+- `attention`
+- `unsupported`
+
+Invalid, truncated, or low-confidence (`confident: false`) output becomes
+`unsupported`. Every answer begins with one `Read as:` line and is computed
+and printed by code. Pass `--explain` to also ask Ollama to word the
+note-free measured facts; nothing leaves your computer. Notes are never sent
+to the model.
 
 One-time setup:
 
@@ -33,6 +51,7 @@ ares ask "which projects need attention?" --root ~/projects            # instant
 ares ask "which projects need attention?" --root ~/projects --explain  # add local Ollama wording
 ares ask "which projects need attention?" --root ~/projects --online   # include GitHub facts
 ares ask "which repos are neglected?" --root ~/projects                # instant stale/neglected list, no Ollama
+ares ask --repo webshop --root ~/projects                              # single-repo status from code, no Ollama
 ares ask "which repos are neglected?" --root ~/projects --explain      # add local Ollama wording
 ares ask "what is neglected?" --model llama3.2:3b --alias --explain --root ~/projects
 ```
@@ -54,10 +73,10 @@ ids it rests on:
 - StakHAL has 7 files uncommitted (6 unstaged, 1 untracked). [F7]
 - StakOS has had no commit for 109 days. [F15]
 
-Answered by qwen2.5:1.5b through Ollama on this machine; statements are checked against measured facts, this is a summary not advice.
+Answered by qwen2.5:1.5b through Ollama on this machine; ids, numbers, repo names, and claim words were matched against measured facts; meaning is not verified.
 ```
 
-How the answer is checked, before you see it:
+How the answer is matched before you see it:
 
 - every cited id must be a real fact;
 - every number in a statement must appear in the facts it cites;
@@ -66,17 +85,22 @@ How the answer is checked, before you see it:
 - a statement's claim category must match the kinds of the facts it cites, and
   a parked repository may not be called quiet, stale, inactive, neglected, or
   abandoned regardless of which fact is cited;
+- comparisons and superlatives (`most`, `fewest`, `largest`, `oldest`,
+  `maximum`, `more than`, etc.) are rejected unless a cited fact states the
+  same term;
 - a statement that cites nothing may not contain a number or a repository
   name, and is marked `(inferred, no fact cited)`.
+
+Overall meaning is not verified: when the measured facts cannot answer a
+question, ARES says so plainly instead of presenting unverified wording as
+checked.
 
 Statements that fail are not shown. ARES says how many were rejected and why,
 and `--show-rejected` also prints what the model actually said, so you can see
 whether a rejection was a real mistake or the checker being strict.
-If the model is unreachable or not configured, ARES says so and exits with an
-error while still printing the measured facts (or the ranked attention list,
-which is already on screen). If the reply is unusable, or nothing in it
-verifies, ARES prints the measured facts themselves instead, so `ares ask` is
-never worse than `ares status`.
+If the model is unreachable or not configured on a non-shortcut question, ARES
+says so and exits with an error without guessing. On `--explain`, if the reply
+is unusable or nothing verifies, the code-computed output shown above stands.
 
 These checks catch invented numbers, invented citations, and claims attached
 to the wrong repository. They cannot judge whether a sentence is a good
