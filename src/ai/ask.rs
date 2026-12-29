@@ -14,10 +14,11 @@ use crate::facts::Facts;
 
 /// Shown after every answer.
 pub const NOTE: &str =
-    "statements are checked against measured facts, this is a summary not advice";
+    "ids, numbers, repo names, and claim words were matched against measured facts; meaning is not verified";
 
 /// How many rejection reasons and fallback facts are listed before cutting off.
 const MAX_REASONS: usize = 5;
+#[cfg(test)]
 const MAX_FALLBACK_FACTS: usize = 60;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,6 +29,8 @@ pub enum Outcome {
         shown: Vec<Checked>,
         rejected: Vec<String>,
     },
+    /// The model reported that the measured facts cannot answer the question.
+    CannotAnswer,
     /// Nothing usable came back; show the facts instead.
     Unusable {
         reason: String,
@@ -185,6 +188,15 @@ fn outcome_from(checked: Vec<Checked>, show_rejected: bool) -> Outcome {
             rejected: details,
         };
     }
+    if !review.shown.is_empty()
+        && details.is_empty()
+        && review
+            .shown
+            .iter()
+            .all(|c| c.verdict == Verdict::Inferred && says_cannot_answer(&c.statement.text))
+    {
+        return Outcome::CannotAnswer;
+    }
     let reason = if total == 0 {
         "the model gave no statements"
     } else if review.shown.is_empty() {
@@ -196,6 +208,21 @@ fn outcome_from(checked: Vec<Checked>, show_rejected: bool) -> Outcome {
         reason: reason.to_string(),
         rejected: details,
     }
+}
+
+fn says_cannot_answer(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    [
+        "do not answer",
+        "does not answer",
+        "cannot answer",
+        "don't answer",
+        "can't answer",
+        "do not contain the answer",
+        "not enough information",
+    ]
+    .iter()
+    .any(|p| low.contains(p))
 }
 
 fn show(text: &str, facts: &Facts, alias: bool) -> String {
@@ -285,6 +312,7 @@ pub fn render_rejections(rejected: &[String], facts: &Facts, alias: bool) -> Str
 
 /// What is shown when the model gave nothing usable: the measured facts
 /// themselves, with their ids, using real names (this never leaves the machine).
+#[cfg(test)]
 pub fn render_facts(facts: &Facts) -> String {
     let mut out = String::from("Measured facts:\n");
     for f in facts.facts.iter().take(MAX_FALLBACK_FACTS) {

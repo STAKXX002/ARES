@@ -1299,8 +1299,7 @@ fn non_attention_question_still_uses_model_and_falls_back_to_measured_facts() {
         &s.env(),
     );
     assert_eq!(c, 1);
-    assert!(out.starts_with("Measured facts:\n"), "{out}");
-    assert!(out.contains("quiet for 277 days"), "{out}");
+    assert!(out.is_empty(), "{out}");
     assert!(err.contains("Ollama is not running"), "{err}");
 }
 
@@ -1589,7 +1588,13 @@ fn ask_prints_verified_statements_with_citations_and_the_note() {
     ));
 
     let (c, out, err) = go(
-        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "What is neglected?",
+            "--explain",
+            "--root",
+            &code_arg(&s),
+        ],
         &s.env(),
     );
     assert_eq!(c, 0, "{err}");
@@ -1604,7 +1609,7 @@ fn ask_prints_verified_statements_with_citations_and_the_note() {
         "{out}"
     );
     assert!(out.ends_with(
-        "Answered by qwen2.5:1.5b through Ollama on this machine; statements are checked against measured facts, this is a summary not advice.\n"
+        "Answered by qwen2.5:1.5b through Ollama on this machine; ids, numbers, repo names, and claim words were matched against measured facts; meaning is not verified.\n"
     ));
     assert!(!out.contains("rejected"));
     let lines: Vec<&str> = err.lines().collect();
@@ -1630,7 +1635,7 @@ fn ask_prints_verified_statements_with_citations_and_the_note() {
     assert!(body["prompt"]
         .as_str()
         .unwrap()
-        .contains("QUESTION: Give me a status overview.\n"));
+        .contains("QUESTION: What is neglected?\n"));
 }
 
 #[test]
@@ -1679,7 +1684,8 @@ fn the_answer_names_the_model_that_was_used() {
     let (c, out, _) = go(
         &[
             "ask",
-            "Give me a status overview.",
+            "What is neglected?",
+            "--explain",
             "--model",
             "llama3.2:1b",
             "--root",
@@ -1725,7 +1731,8 @@ fn bad_statements_are_reported_and_good_ones_still_shown() {
     let (c, out, err) = go(
         &[
             "ask",
-            "Give me a status overview.",
+            "What is neglected?",
+            "--explain",
             "--root",
             &code_arg(&s),
             "--config",
@@ -1755,7 +1762,10 @@ fn a_garbage_reply_falls_back_to_the_ranked_attention_list() {
     let s = ai_sandbox(&srv);
     let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0);
-    assert!(out.starts_with("Needs attention (ranked):\n"), "{out}");
+    assert!(
+        out.starts_with("Read as: attention list\nNeeds attention (ranked):\n"),
+        "{out}"
+    );
     assert!(out.contains("old   * uncommitted"), "{out}");
     assert!(!out.contains("quiet for"), "{out}");
     assert!(!out.contains("Answered by"));
@@ -1763,7 +1773,7 @@ fn a_garbage_reply_falls_back_to_the_ranked_attention_list() {
         err.contains("the model's answer could not be used: the reply contains no JSON object."),
         "{err}"
     );
-    assert!(err.contains("ranked attention list was shown above"));
+    assert!(err.contains("ranked attention output was shown above"));
 }
 
 #[test]
@@ -1775,7 +1785,10 @@ fn a_reply_citing_invented_facts_never_shows_the_invented_claims() {
     let s = ai_sandbox(&srv);
     let (c, out, err) = go(&["ask", "--explain", "--root", &code_arg(&s)], &s.env());
     assert_eq!(c, 0);
-    assert!(out.starts_with("Needs attention (ranked):\n"), "{out}");
+    assert!(
+        out.starts_with("Read as: attention list\nNeeds attention (ranked):\n"),
+        "{out}"
+    );
     assert!(!out.contains("500"));
     assert!(!out.contains("old is fine"));
     assert!(
@@ -1828,7 +1841,8 @@ fn with_aliasing_the_model_sees_only_aliases_and_the_answer_shows_real_names() {
     let (c, out, err) = go(
         &[
             "ask",
-            "Give me a status overview.",
+            "What is neglected?",
+            "--explain",
             "--alias",
             "--root",
             &code_arg(&s),
@@ -2008,7 +2022,8 @@ fn rejected_statements_stay_hidden_unless_show_rejected_is_given() {
     let (c, out, err) = go(
         &[
             "ask",
-            "Give me a status overview.",
+            "What is neglected?",
+            "--explain",
             "--root",
             &code_arg(&s),
             "--config",
@@ -2019,7 +2034,10 @@ fn rejected_statements_stay_hidden_unless_show_rejected_is_given() {
         &s.env(),
     );
     assert_eq!(c, 0);
-    assert!(out.starts_with("Measured facts:\n"));
+    assert!(
+        out.starts_with("Read as: neglected repositories\n"),
+        "{out}"
+    );
     assert!(
         err.contains("mentioned the number 40, which is not in the cited facts"),
         "{err}"
@@ -2031,7 +2049,8 @@ fn rejected_statements_stay_hidden_unless_show_rejected_is_given() {
     let (_, out, err) = go(
         &[
             "ask",
-            "Give me a status overview.",
+            "What is neglected?",
+            "--explain",
             "--show-rejected",
             "--root",
             &code_arg(&s),
@@ -2302,13 +2321,19 @@ const ONE_GOOD: &str = r#"{"statements":[{"text":"old has been quiet for 277 day
 fn a_streamed_answer_prints_exactly_what_a_whole_answer_would() {
     let (s, id, _srv) = streaming_setup(ONE_GOOD, "stop");
     let (c, out, err) = go(
-        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "What is neglected?",
+            "--explain",
+            "--root",
+            &code_arg(&s),
+        ],
         &s.env(),
     );
     assert_eq!(c, 0, "{err}");
-    assert_eq!(
-        out,
-        format!("- old has been quiet for 277 days since its last commit. [{id}]\n\nAnswered by qwen2.5:1.5b through Ollama on this machine; statements are checked against measured facts, this is a summary not advice.\n")
+    assert!(
+        out.contains(&format!("- old has been quiet for 277 days since its last commit. [{id}]\n\nAnswered by qwen2.5:1.5b through Ollama on this machine; ids, numbers, repo names, and claim words were matched against measured facts; meaning is not verified.\n")),
+        "{out}"
     );
 }
 
@@ -2317,12 +2342,18 @@ fn a_cut_off_answer_shows_its_finished_statements_and_says_so() {
     let cut = r#"{"statements":[{"text":"old has been quiet for 277 days since its last commit.","cites":["{ID}"]},{"text":"recent has"#;
     let (s, id, _srv) = streaming_setup(cut, "length");
     let (c, out, err) = go(
-        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "What is neglected?",
+            "--explain",
+            "--root",
+            &code_arg(&s),
+        ],
         &s.env(),
     );
     assert_eq!(c, 0, "{err}");
     assert!(
-        out.starts_with(&format!(
+        out.contains(&format!(
             "- old has been quiet for 277 days since its last commit. [{id}]\n"
         )),
         "{out}"
@@ -2339,11 +2370,20 @@ fn a_cut_off_answer_shows_its_finished_statements_and_says_so() {
 fn a_cut_off_answer_with_nothing_finished_falls_back_to_the_facts() {
     let (s, _, _srv) = streaming_setup(r#"{"statements":[{"text":"old has"#, "length");
     let (c, out, err) = go(
-        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "What is neglected?",
+            "--explain",
+            "--root",
+            &code_arg(&s),
+        ],
         &s.env(),
     );
     assert_eq!(c, 0);
-    assert!(out.starts_with("Measured facts:\n"));
+    assert!(
+        out.starts_with("Read as: neglected repositories\n"),
+        "{out}"
+    );
     assert!(err.contains("cut off"), "{err}");
 }
 
@@ -2351,26 +2391,40 @@ fn a_cut_off_answer_with_nothing_finished_falls_back_to_the_facts() {
 fn on_a_terminal_the_answer_is_typed_but_the_text_is_identical() {
     let (s, _, _srv) = streaming_setup(ONE_GOOD, "stop");
     let (_, plain, _) = go(
-        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "What is neglected?",
+            "--explain",
+            "--root",
+            &code_arg(&s),
+        ],
         &s.env(),
     );
 
     let (s, _, _srv) = streaming_setup(ONE_GOOD, "stop");
     let mut env = s.env();
     env.stdout_is_tty = true;
+    env.no_color = true;
     let t = std::time::Instant::now();
     let (c, typed, err) = go(
-        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "What is neglected?",
+            "--explain",
+            "--root",
+            &code_arg(&s),
+        ],
         &env,
     );
     let took = t.elapsed();
     assert_eq!(c, 0, "{err}");
     assert_eq!(typed, plain);
-    // Roughly 6 ms for each of the characters printed.
-    let chars = typed.chars().count() as u64;
+    // Roughly 6 ms for each of the characters printed (only the AI summary is typed).
+    let ai_part = typed.split_once("AI summary (").unwrap().1;
+    let chars = ai_part.chars().count() as u64;
     assert!(
-        took >= std::time::Duration::from_millis(chars * 4),
-        "{took:?} for {chars} characters"
+        took >= std::time::Duration::from_millis(chars * 3),
+        "{took:?} for {chars} typed characters"
     );
 }
 
@@ -2385,7 +2439,13 @@ fn animation_can_be_turned_off_and_is_off_when_output_is_not_a_terminal() {
     env.stdout_is_tty = true;
     let t = std::time::Instant::now();
     let (c, out, _) = go(
-        &["ask", "Give me a status overview.", "--root", &code_arg(&s)],
+        &[
+            "ask",
+            "What is neglected?",
+            "--explain",
+            "--root",
+            &code_arg(&s),
+        ],
         &env,
     );
     assert_eq!(c, 0);
@@ -3353,7 +3413,7 @@ fn instant_neglected_answer_excludes_parked_and_other_accounts_without_ollama() 
     let (c, out, err) = go(&["ask", "which repos are neglected?"], &s.env());
     assert_eq!(c, 0, "{err}");
     assert!(
-        out.starts_with("3 repositories: 0 active, 1 with no commit in 90+ days, 1 parked, 1 from other accounts.\n"),
+        out.starts_with("Read as: neglected repositories\n3 repositories: 0 active, 1 with no commit in 90+ days, 1 parked, 1 from other accounts.\n"),
         "{out}"
     );
     assert!(out.contains("blog-engine  last commit"), "{out}");

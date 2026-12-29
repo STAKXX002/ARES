@@ -335,9 +335,9 @@ fn ask_rejects_two_questions_and_unknown_options() {
 #[test]
 fn help_lists_ask_with_its_model_flag_and_dry_run() {
     let h = help_text();
-    assert!(h.contains("ask [QUESTION] [--model NAME] [--explain]"));
+    assert!(h.contains("ask [QUESTION] [-r|--repo NAME] [--model NAME] [--explain]"));
     assert!(h.contains("Ollama"));
-    assert!(h.contains("--dry-run prints the exact model payload"));
+    assert!(h.contains("--dry-run prints the exact prompt"));
     assert!(!h.contains("so far"));
 }
 

@@ -1601,3 +1601,237 @@ pub fn history(
 
     join_lines(out)
 }
+
+/// Data for rendering a single repository's status report from code.
+pub struct SingleRepoReport<'a> {
+    pub report: &'a RepoReport,
+    pub last_commit: &'a Result<Option<u64>, String>,
+    pub commit_count: &'a Result<u64, String>,
+    pub parked: bool,
+    pub note: Option<&'a RepoNote>,
+}
+
+/// Render a deterministic, sanitized single-repository status report.
+pub fn single_repo(r: &SingleRepoReport<'_>, now: u64, style: Style) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let name = clean(&r.report.name);
+    let header = if r.parked {
+        format!("{name} (parked)")
+    } else {
+        name
+    };
+    out.push(header);
+
+    match &r.report.state {
+        Err(e) => {
+            out.push(format!("  state:       ERR {}", clean(&single_line(e))));
+        }
+        Ok(s) => {
+            let branch = if s.unborn {
+                "no commits yet".to_string()
+            } else if s.detached {
+                "detached HEAD".to_string()
+            } else {
+                clean(s.branch.as_deref().unwrap_or("(unknown)"))
+            };
+            out.push(format!("  branch:      {branch}"));
+            if s.conflicted > 0 {
+                out.push(format!(
+                    "  conflicts:   {}",
+                    style.badge(
+                        Symbol::Conflict,
+                        &format!(
+                            "{} conflicted {}",
+                            s.conflicted,
+                            if s.conflicted == 1 { "file" } else { "files" }
+                        )
+                    )
+                ));
+            }
+            let uncomm = if s.changed_files == 0 {
+                style.badge(Symbol::Clean, "clean")
+            } else {
+                style.badge(
+                    Symbol::Uncommitted,
+                    &format!(
+                        "{} changed ({} staged, {} unstaged, {} untracked)",
+                        s.changed_files, s.staged, s.unstaged, s.untracked
+                    ),
+                )
+            };
+            out.push(format!("  uncommitted: {uncomm}"));
+            if s.unborn {
+                out.push("  unpushed:    no commits yet".to_string());
+            } else if s.upstream.is_none() {
+                out.push("  unpushed:    no upstream".to_string());
+            } else {
+                let ahead = s.ahead.unwrap_or(0);
+                let behind = s.behind.unwrap_or(0);
+                if ahead > 0 {
+                    out.push(format!(
+                        "  unpushed:    {}",
+                        style.badge(Symbol::Unpushed, &format!("{ahead} ahead"))
+                    ));
+                } else {
+                    out.push("  unpushed:    0".to_string());
+                }
+                if behind > 0 {
+                    out.push(format!(
+                        "  behind:      {}",
+                        style.badge(Symbol::Behind, &format!("{behind} behind"))
+                    ));
+                } else {
+                    out.push("  behind:      0".to_string());
+                }
+            }
+        }
+    }
+
+    let last = match r.last_commit {
+        Ok(Some(ts)) => format!(
+            "{} ({})",
+            timefmt::ago(now, *ts),
+            timefmt::format_utc(*ts)
+                .chars()
+                .take(10)
+                .collect::<String>()
+        ),
+        Ok(None) => "no commits yet".to_string(),
+        Err(_) => "unavailable".to_string(),
+    };
+    out.push(format!("  last commit: {last}"));
+
+    let commits = match r.commit_count {
+        Ok(n) => format!("{n} on local branches"),
+        Err(_) => "unavailable".to_string(),
+    };
+    out.push(format!("  commits:     {commits}"));
+    out.push(format!(
+        "  parked:      {}",
+        if r.parked {
+            "yes (deliberately on hold)"
+        } else {
+            "no"
+        }
+    ));
+    if let Some(n) = r.note {
+        out.push(format!("  note:        {}", clean(&single_line(&n.text))));
+    }
+
+    join_lines(out)
+}
+
+/// One ranked repository entry computed from code.
+pub struct RankRow {
+    pub name: String,
+    pub path: PathBuf,
+    pub value: u64,
+}
+
+/// Render a deterministic top-5 ranking report computed from code.
+#[allow(clippy::too_many_arguments)]
+pub fn rank_report(
+    metric: crate::ai::intent::RankMetric,
+    direction: crate::ai::intent::RankDirection,
+    rows: &[RankRow],
+    other_account_count: usize,
+    no_commits_count: usize,
+    unreadable: &[String],
+    now: u64,
+    scan_errors: &[(PathBuf, String)],
+) -> String {
+    use crate::ai::intent::{RankDirection, RankMetric};
+    let mut out: Vec<String> = Vec::new();
+    let format_val = |v: u64| match metric {
+        RankMetric::Commits => format!("{} {}", v, if v == 1 { "commit" } else { "commits" }),
+        RankMetric::LastCommit => format!(
+            "{} ({})",
+            timefmt::ago(now, v),
+            timefmt::format_utc(v).chars().take(10).collect::<String>()
+        ),
+        RankMetric::Uncommitted => format!(
+            "{} uncommitted {}",
+            v,
+            if v == 1 { "file" } else { "files" }
+        ),
+    };
+
+    if rows.is_empty() {
+        out.push(format!(
+            "No eligible repositories to rank by {}.",
+            metric.label()
+        ));
+    } else {
+        let top_val = rows[0].value;
+        let tied: Vec<String> = rows
+            .iter()
+            .take_while(|r| r.value == top_val)
+            .map(|r| clean(&r.name))
+            .collect();
+        let val_text = format_val(top_val);
+        let scope = match metric {
+            RankMetric::Commits => " on local branches",
+            _ => "",
+        };
+        let verb = match (metric, direction) {
+            (RankMetric::LastCommit, RankDirection::Highest) => "is most recent",
+            (RankMetric::LastCommit, RankDirection::Lowest) => "is oldest",
+            (_, RankDirection::Highest) => "is highest",
+            (_, RankDirection::Lowest) => "is lowest",
+        };
+        if tied.len() == 1 {
+            out.push(format!("{} {verb} with {val_text}{scope}.", tied[0]));
+        } else {
+            out.push(format!(
+                "{} tie for {verb} with {val_text}{scope}.",
+                list_names(&tied)
+            ));
+        }
+
+        let shown = &rows[..rows.len().min(5)];
+        let name_w = shown
+            .iter()
+            .map(|r| clean(&r.name).chars().count())
+            .max()
+            .unwrap_or(0)
+            .min(MAX_NAME_WIDTH);
+        out.push(String::new());
+        for (idx, r) in shown.iter().enumerate() {
+            out.push(format!(
+                "  {}. {:<nw$}  {}",
+                idx + 1,
+                clean(&r.name),
+                format_val(r.value),
+                nw = name_w
+            ));
+        }
+        if rows.len() > shown.len() {
+            out.push(format!("  ... and {} more.", rows.len() - shown.len()));
+        }
+    }
+
+    let mut notes: Vec<String> = Vec::new();
+    if other_account_count > 0 {
+        notes.push(format!(
+            "{} from other accounts excluded",
+            count(other_account_count as u64, "clone", "clones")
+        ));
+    }
+    if matches!((metric, direction), (RankMetric::LastCommit, _)) && no_commits_count > 0 {
+        notes.push(format!(
+            "{} without commits excluded",
+            count(no_commits_count as u64, "repository", "repositories")
+        ));
+    }
+    if !notes.is_empty() {
+        out.push(String::new());
+        out.push(format!("Note: {}.", notes.join("; ")));
+    }
+    if !unreadable.is_empty() {
+        let cleaned: Vec<String> = unreadable.iter().map(|n| clean(n)).collect();
+        out.push(format!("unreadable: {}", list_names(&cleaned)));
+    }
+
+    push_scan_warnings(&mut out, scan_errors);
+    join_lines(out)
+}

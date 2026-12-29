@@ -254,6 +254,11 @@ fn verdict_for(s: &Statement, facts: &Facts, names: &[String]) -> Verdict {
     if let Some(label) = parked_called_neglected(&s.text, &named, &covered, facts) {
         return Verdict::Rejected(label.to_string());
     }
+    if let Some(term) = ungrounded_superlative(&s.text, &cited) {
+        return Verdict::Rejected(format!(
+            "used comparison or superlative \"{term}\", which no cited fact states"
+        ));
+    }
     if let Some(label) = mismatched_claim(&s.text, &cited) {
         return Verdict::Rejected(format!(
             "claimed {label}, which does not match the cited facts"
@@ -297,6 +302,65 @@ const QUIET_OR_NEGLECTED_WORDS: &[&str] = &[
     "no commit in",
     "no commits for",
 ];
+
+/// Comparisons and superlatives that may appear only when a cited fact states
+/// the same term.
+const COMPARISON_TERMS: &[&str] = &[
+    "more than",
+    "fewer than",
+    "less than",
+    "older than",
+    "newer than",
+    "larger than",
+    "smaller than",
+    "higher than",
+    "lower than",
+    "most",
+    "fewest",
+    "least",
+    "largest",
+    "smallest",
+    "oldest",
+    "newest",
+    "highest",
+    "lowest",
+    "maximum",
+    "minimum",
+    "max",
+    "min",
+    "longest",
+    "shortest",
+    "biggest",
+    "heaviest",
+    "lightest",
+    "latest",
+];
+
+fn ungrounded_superlative(text: &str, cited: &[&Fact]) -> Option<&'static str> {
+    let low = text.to_ascii_lowercase();
+    for term in COMPARISON_TERMS {
+        let in_text = if term.contains(' ') {
+            low.contains(term)
+        } else {
+            has_word(&low, term)
+        };
+        if !in_text {
+            continue;
+        }
+        let stated = cited.iter().any(|f| {
+            let pred = f.predicate.to_ascii_lowercase();
+            if term.contains(' ') {
+                pred.contains(term)
+            } else {
+                has_word(&pred, term)
+            }
+        });
+        if !stated {
+            return Some(term);
+        }
+    }
+    None
+}
 
 /// Reject any statement that calls a parked repository quiet, stale, or
 /// neglected, regardless of which fact it cites (including `no commits` or

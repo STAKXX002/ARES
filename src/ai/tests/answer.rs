@@ -290,7 +290,7 @@ fn statements_without_citations_may_only_be_general() {
     );
     // A general remark that cites a real fact and makes no specific claim passes.
     assert_eq!(
-        verdict("Most projects look healthy.", &["F1"]),
+        verdict("The projects look healthy.", &["F1"]),
         Verdict::Verified
     );
     let v = verdict("About 5 projects need work.", &[]);

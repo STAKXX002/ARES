@@ -225,7 +225,18 @@ impl Ollama {
         prompt: &str,
         on_text: &mut dyn FnMut(&str),
     ) -> Result<Reply, BackendError> {
-        let mut a = self.stream_once(prompt, schema(), on_text)?;
+        self.complete_with_schema(prompt, schema(), on_text)
+    }
+
+    /// Send `prompt` constrained by the given JSON `format` schema, calling
+    /// `on_text` with each streamed piece of text.
+    pub fn complete_with_schema(
+        &self,
+        prompt: &str,
+        format: Value,
+        on_text: &mut dyn FnMut(&str),
+    ) -> Result<Reply, BackendError> {
+        let mut a = self.stream_once(prompt, format, on_text)?;
 
         // An older server may not accept a JSON schema for `format`. Ask again
         // for plain JSON mode.

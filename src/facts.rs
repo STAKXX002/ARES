@@ -45,6 +45,7 @@ pub enum Kind {
     Quiet,
     NoCommits,
     Parked,
+    CommitCount,
 }
 
 impl Kind {
@@ -68,6 +69,7 @@ impl Kind {
             Kind::Quiet => "quiet",
             Kind::NoCommits => "no_commits",
             Kind::Parked => "parked",
+            Kind::CommitCount => "commit_count",
         }
     }
 }

@@ -7,6 +7,7 @@
 pub mod answer;
 pub mod ask;
 pub mod http;
+pub mod intent;
 pub mod ollama;
 pub mod payload;
 pub mod stream;

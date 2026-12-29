@@ -405,6 +405,23 @@ pub fn last_commit_time(path: &Path, timeout: Duration) -> Result<Option<u64>, S
     }
 }
 
+/// Number of unique commits reachable from any local branch (`0` for an empty
+/// repository with no commits yet).
+pub fn commit_count(path: &Path, timeout: Duration) -> Result<u64, String> {
+    match runner::run(path, Query::CommitCount, timeout) {
+        Ok(out) => {
+            let text = out.trim();
+            if text.is_empty() {
+                Ok(0)
+            } else {
+                text.parse::<u64>()
+                    .map_err(|_| "unexpected output from git rev-list".to_string())
+            }
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Upper bound matching the fixed `Query::RecentCommits` `-n50` flag.
 pub const MAX_RECENT_COMMITS: usize = 50;
 

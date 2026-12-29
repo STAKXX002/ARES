@@ -1,4 +1,4 @@
-use super::{load_config, resolve_voice, Env, StderrProgress};
+use super::{load_config, resolve_voice, shell_quote, Env, StderrProgress};
 use crate::attention;
 use crate::cli::{Global, NoteArgs, ParkArgs};
 use crate::config;
@@ -146,17 +146,6 @@ fn sanitize_note_input(raw: &str) -> Result<String, String> {
         ));
     }
     Ok(cleaned)
-}
-
-fn shell_quote(s: &str) -> String {
-    let safe = !s.is_empty()
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_./=:@+".contains(&b));
-    if safe {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
-    }
 }
 
 fn warn_if_hidden_from_discovery(

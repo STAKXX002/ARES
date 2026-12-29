@@ -46,6 +46,9 @@ pub enum Query {
     /// `git log -z --branches -n50 --format=%h%x1f%ct%x1f%s`: up to 50 of
     /// the newest commits across local branches.
     RecentCommits,
+    /// `git rev-list --count --branches`: unique commits reachable from any
+    /// local branch. Prints `0` when there are no commits.
+    CommitCount,
 }
 
 impl Query {
@@ -72,6 +75,7 @@ impl Query {
                 "-n50",
                 "--format=%h%x1f%ct%x1f%s",
             ],
+            Query::CommitCount => &["rev-list", "--count", "--branches"],
         }
     }
 }

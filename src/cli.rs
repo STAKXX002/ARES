@@ -153,6 +153,8 @@ pub struct NoteArgs {
 pub struct AskArgs {
     /// The question. `None` asks the default question.
     pub question: Option<String>,
+    /// Show status for one repository directly from code (no model call unless `--explain`).
+    pub repo: Option<String>,
     /// Show exactly what a model would receive, and send nothing.
     pub dry_run: bool,
     /// Include GitHub facts (this queries GitHub through `gh`).
@@ -485,9 +487,9 @@ const SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "ask",
-        synopsis: "[QUESTION] [--model NAME] [--explain] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...",
-        summary: "Show the ranked attention list immediately (add --explain for local Ollama wording), or ask Ollama another question using verified measured facts. --dry-run prints the exact model payload and sends nothing",
-        flags: &[F_MODEL, F_EXPLAIN, F_DRY_RUN, F_ONLINE_GH, F_ALIAS, F_SHOW_REJECTED, F_ROOT],
+        synopsis: "[QUESTION] [-r|--repo NAME] [--model NAME] [--explain] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...",
+        summary: "Answer attention or neglected questions instantly, show one repo with --repo (no model), or route other questions via a local Ollama intent schema so code computes every answer. --dry-run prints the exact prompt and sends nothing",
+        flags: &[F_REPO, F_MODEL, F_EXPLAIN, F_DRY_RUN, F_ONLINE_GH, F_ALIAS, F_SHOW_REJECTED, F_ROOT],
         subcommands: &[],
     },
     CommandSpec {
@@ -787,6 +789,16 @@ fn parse_ask(args: &[String]) -> Result<AskArgs, CliError> {
             out.explain = true;
         } else if a == "--show-rejected" {
             out.show_rejected = true;
+        } else if let Some(v) =
+            take_value(a, "--repo", args, &mut i)?.or(take_value(a, "-r", args, &mut i)?)
+        {
+            if v.trim().is_empty() {
+                return Err(cli_err("--repo needs a non-empty name"));
+            }
+            if out.repo.is_some() {
+                return Err(cli_err("--repo may only be given once"));
+            }
+            out.repo = Some(v);
         } else if let Some(v) = take_value(a, "--model", args, &mut i)? {
             if !valid_model_name(&v) {
                 return Err(cli_err(format!("--model {v:?} is not a valid model name")));

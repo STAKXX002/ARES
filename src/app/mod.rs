@@ -291,6 +291,45 @@ pub(super) fn load_parked_set(env: &Env, err: &mut dyn Write) -> std::collection
     }
 }
 
+/// Load a single repository's saved note strictly read-only (never creates or
+/// migrates the database).
+pub(super) fn load_note_for_repo(
+    env: &Env,
+    repo_path: &Path,
+    err: &mut dyn Write,
+) -> Option<crate::store::RepoNote> {
+    let db = config::data_path_from(
+        env.xdg_data_home.as_deref(),
+        env.home.as_deref().and_then(Path::to_str),
+    )?;
+    match crate::store::Store::open_read_only(&db) {
+        Ok(Some((store, ver))) if ver >= 3 => {
+            let key = crate::store::canonical_repo_key(repo_path);
+            store
+                .load_notes()
+                .ok()
+                .and_then(|map| map.get(&key).cloned())
+        }
+        Ok(Some(_)) | Ok(None) => None,
+        Err(e) => {
+            let msg = crate::redact::clean_terminal(&e.to_string(), ' ');
+            let _ = writeln!(err, "ares: warning: could not read notes: {msg}");
+            None
+        }
+    }
+}
+
+pub(super) fn shell_quote(s: &str) -> String {
+    let safe = !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./=:@+".contains(&b));
+    if safe {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
 pub(super) fn plural_repos(n: usize) -> String {
     format!(
         "{} {}",

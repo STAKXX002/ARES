@@ -1,20 +1,28 @@
 use super::github::online_activity;
-use super::{load_parked_set, prepare, Env, StderrProgress, GH_TIMEOUT};
+use super::{
+    load_note_for_repo, load_parked_set, prepare, shell_quote, Env, Prepared, StderrProgress,
+    GH_TIMEOUT,
+};
 use crate::ai::ask as ai_ask;
+use crate::ai::intent::{self, Intent, RankDirection, RankMetric};
 use crate::ai::ollama::{Ollama, Settings as OllamaSettings};
 use crate::ai::payload;
 use crate::attention;
 use crate::cli::{AskArgs, Global, ReposArgs};
 use crate::config;
-use crate::facts;
+use crate::discovery::{self, RepoMatchError};
+use crate::facts::{self, Fact, Facts, Kind};
 use crate::gh;
 use crate::history;
+use crate::redact::clean_terminal;
+use crate::render::{self, RankRow, RenderOptions, SingleRepoReport};
 use crate::repo::{self, Remote};
 use crate::stale;
 use crate::store::{canonical_repo_key, Store};
+use crate::timefmt;
 use std::collections::HashSet;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub(super) fn cmd_ask(
@@ -35,11 +43,535 @@ pub(super) fn cmd_ask(
 
     let model = args.model.clone().unwrap_or_else(|| p.cfg.ai.model.clone());
     let question = args.question.as_deref().unwrap_or("");
+    let started = Instant::now();
+
+    // 1. Explicit `--repo <selector>`: print that repository's status from code
+    //    with no model call (unless `--explain` is passed).
+    if let Some(selector) = args.repo.as_deref() {
+        return handle_repo_flag(selector, &p, args, &model, env, out, err, started);
+    }
+
+    // 2. Existing instant shortcuts (`attention` and `neglected`).
     let is_attn = attention::is_attention_question(question);
     let is_neglected = stale::is_neglected_question(question);
-    let is_instant = is_attn || is_neglected;
+    if is_attn || is_neglected {
+        return handle_list_intent(
+            if is_attn {
+                Intent::Attention
+            } else {
+                Intent::Neglected
+            },
+            question,
+            &p,
+            args,
+            &model,
+            env,
+            out,
+            err,
+            started,
+        );
+    }
 
-    let started = Instant::now();
+    // 3. All other questions go through the JSON-schema intent router.
+    let repo_names: Vec<String> = p
+        .found
+        .repos
+        .iter()
+        .map(|path| {
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string())
+        })
+        .collect();
+    let router_prompt = intent::build_prompt(question, &repo_names, args.alias);
+    if args.dry_run {
+        print_router_dry_run(args, &router_prompt, &repo_names, out);
+        return 0;
+    }
+
+    let ollama = match build_ollama(&model, &p, err) {
+        Ok(o) => o,
+        Err(code) => return code,
+    };
+    let routed = match ollama.complete_with_schema(&router_prompt, intent::schema(), &mut |_| {}) {
+        Ok(reply) if !reply.truncated => {
+            let mut parsed = intent::parse(&reply.text);
+            if args.alias {
+                if let Intent::RepoStatus { name } = &parsed {
+                    parsed = match intent::de_alias_name(name, &repo_names) {
+                        Some(real) => Intent::RepoStatus { name: real },
+                        None => Intent::Unsupported,
+                    };
+                }
+            }
+            parsed
+        }
+        Ok(_) => Intent::Unsupported,
+        Err(crate::ai::ollama::BackendError::BadResponse(_)) => Intent::Unsupported,
+        Err(e) => {
+            let _ = writeln!(err, "ares: {e}");
+            return 1;
+        }
+    };
+
+    match routed {
+        Intent::RepoStatus { name } => {
+            match discovery::resolve_repo_by_name(&name, &p.found.repos, &env.cwd) {
+                Ok(path) => handle_single_repo(&path, &p, args, &model, env, out, err, started),
+                Err(RepoMatchError::Ambiguous(paths)) => {
+                    let clean_name = clean_terminal(&name, '?');
+                    let _ = writeln!(out, "Read as: status of {clean_name} (ambiguous)");
+                    print_ambiguity(&name, &paths, &p.found.repos, &env.cwd, err);
+                    1
+                }
+                Err(RepoMatchError::NotFound { suggestions }) => {
+                    let clean_name = clean_terminal(&name, '?');
+                    let _ = writeln!(out, "{}", intent::render_read_as(&Intent::Unsupported));
+                    let _ = writeln!(out, "No discovered repository matched '{clean_name}'.");
+                    if !suggestions.is_empty() {
+                        let clean_s: Vec<String> =
+                            suggestions.iter().map(|s| clean_terminal(s, '?')).collect();
+                        let _ = writeln!(out, "Did you mean: {}?", clean_s.join(", "));
+                    }
+                    0
+                }
+            }
+        }
+        Intent::Rank { metric, direction } => {
+            handle_rank(metric, direction, &p, args, &model, env, out, err, started)
+        }
+        Intent::Neglected => handle_list_intent(
+            Intent::Neglected,
+            question,
+            &p,
+            args,
+            &model,
+            env,
+            out,
+            err,
+            started,
+        ),
+        Intent::Attention => handle_list_intent(
+            Intent::Attention,
+            question,
+            &p,
+            args,
+            &model,
+            env,
+            out,
+            err,
+            started,
+        ),
+        Intent::Unsupported => {
+            let _ = writeln!(out, "{}", intent::render_read_as(&Intent::Unsupported));
+            let _ = writeln!(
+                out,
+                "ARES cannot answer this question from the measured facts."
+            );
+            0
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_repo_flag(
+    selector: &str,
+    p: &Prepared,
+    args: &AskArgs,
+    model: &str,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    started: Instant,
+) -> i32 {
+    if p.found.repos.is_empty() {
+        let _ = writeln!(
+            err,
+            "ares: no scan roots configured or no repositories found."
+        );
+        return 1;
+    }
+    match discovery::resolve_repo_by_name(selector, &p.found.repos, &env.cwd) {
+        Ok(path) => handle_single_repo(&path, p, args, model, env, out, err, started),
+        Err(RepoMatchError::Ambiguous(paths)) => {
+            print_ambiguity(selector, &paths, &p.found.repos, &env.cwd, err);
+            1
+        }
+        Err(RepoMatchError::NotFound { suggestions }) => {
+            let clean_q = clean_terminal(selector, '?');
+            let _ = writeln!(err, "ares: no repository matching '{clean_q}'.");
+            if !suggestions.is_empty() {
+                let clean_s: Vec<String> =
+                    suggestions.iter().map(|s| clean_terminal(s, '?')).collect();
+                let _ = writeln!(err, "Did you mean: {}?", clean_s.join(", "));
+            }
+            1
+        }
+    }
+}
+
+fn print_ambiguity(
+    query: &str,
+    paths: &[PathBuf],
+    all_repos: &[PathBuf],
+    cwd: &Path,
+    err: &mut dyn Write,
+) {
+    let clean_q = clean_terminal(query, '?');
+    let _ = writeln!(err, "ares: '{clean_q}' matches multiple repositories:");
+    for path in paths {
+        let clean_p = clean_terminal(&path.display().to_string(), '?');
+        let sel = discovery::unique_selector(path, all_repos, cwd);
+        let clean_sel = clean_terminal(&sel, '?');
+        let _ = writeln!(err, "  {clean_p}");
+        let _ = writeln!(err, "    try: ares ask --repo {}", shell_quote(&clean_sel));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_single_repo(
+    path: &Path,
+    p: &Prepared,
+    args: &AskArgs,
+    model: &str,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    started: Instant,
+) -> i32 {
+    let timeout = p.cfg.git_timeout();
+    let rep = repo::inspect(path, timeout);
+    let last = repo::last_commit_time(path, timeout);
+    let commits = repo::commit_count(path, timeout);
+    let remote = repo::remote_report(path, timeout);
+    let parked_keys = load_parked_set(env, err);
+    let is_parked = parked_keys.contains(&canonical_repo_key(&rep.path));
+    let note = load_note_for_repo(env, &rep.path, err);
+    let scanned = started.elapsed();
+
+    let single = SingleRepoReport {
+        report: &rep,
+        last_commit: &last,
+        commit_count: &commits,
+        parked: is_parked,
+        note: note.as_ref(),
+    };
+
+    if args.dry_run || args.explain {
+        let origin = repo::origin_of(&remote.remote, &p.cfg.github.accounts);
+        let parked_paths: HashSet<&Path> = if is_parked {
+            [rep.path.as_path()].into_iter().collect()
+        } else {
+            HashSet::new()
+        };
+        let other_paths: HashSet<&Path> = if origin == repo::Origin::Other {
+            [rep.path.as_path()].into_iter().collect()
+        } else {
+            HashSet::new()
+        };
+        let stale_report = stale::classify_with_exclusions(
+            &[(rep.clone(), last.clone())],
+            env.now_secs,
+            p.cfg.stale.days,
+            &parked_paths,
+            &other_paths,
+        );
+        let online = if args.online {
+            let sem = gh::fetch::Semaphore::new(
+                p.cfg.git.max_parallel.min(gh::fetch::MAX_NETWORK_WORKERS),
+            );
+            let act = online_activity(
+                p,
+                &[remote],
+                env,
+                &|_| origin != repo::Origin::Other,
+                &sem,
+                None,
+            );
+            Some(act)
+        } else {
+            None
+        };
+        let github = started.elapsed() - scanned;
+        // Notes are intentionally never passed to facts or model payloads.
+        let mut f = facts::build_with_parked(
+            std::slice::from_ref(&rep),
+            &stale_report,
+            online.as_deref(),
+            Some(&[origin]),
+            None,
+            None,
+            Some(&[is_parked]),
+        );
+        if let Ok(n) = commits {
+            let id = f.facts.len() + 1;
+            f.facts.push(Fact {
+                id,
+                kind: Kind::CommitCount,
+                subject: Some(0),
+                predicate: format!(
+                    "has {} on local branches.",
+                    if n == 1 {
+                        "1 commit".to_string()
+                    } else {
+                        format!("{n} commits")
+                    }
+                ),
+            });
+        }
+        let q = args
+            .question
+            .clone()
+            .unwrap_or_else(|| format!("Status of {}", rep.name));
+        let payload = payload::build(&q, &f, &payload::Options { alias: args.alias });
+        if args.dry_run {
+            print_dry_run(args, &f, &payload, out);
+            return 0;
+        }
+        let _ = writeln!(
+            out,
+            "{}",
+            intent::render_read_as(&Intent::RepoStatus {
+                name: rep.name.clone()
+            })
+        );
+        let _ = write!(
+            out,
+            "{}",
+            render::single_repo(&single, env.now_secs, env.style())
+        );
+        let _ = out.flush();
+        return run_explain(
+            &f,
+            &payload,
+            "single repository status",
+            model,
+            p,
+            args,
+            env,
+            out,
+            err,
+            started,
+            scanned,
+            github,
+        );
+    }
+
+    let _ = writeln!(
+        out,
+        "{}",
+        intent::render_read_as(&Intent::RepoStatus {
+            name: rep.name.clone()
+        })
+    );
+    let _ = write!(
+        out,
+        "{}",
+        render::single_repo(&single, env.now_secs, env.style())
+    );
+    let _ = out.flush();
+    0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_rank(
+    metric: RankMetric,
+    direction: RankDirection,
+    p: &Prepared,
+    args: &AskArgs,
+    model: &str,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    started: Instant,
+) -> i32 {
+    let timeout = p.cfg.git_timeout();
+    let workers = p.cfg.git.max_parallel;
+    let check_accounts = !p.cfg.github.accounts.is_empty();
+
+    let fused = {
+        let progress = StderrProgress::new("Scanning repositories", env.stderr_is_tty);
+        let cb = |d: usize, t: usize| progress.update(d, t);
+        let res = repo::par_map_progress(
+            &p.found.repos,
+            workers,
+            |path| {
+                let rep = repo::inspect(path, timeout);
+                let origin = if check_accounts {
+                    let remote = repo::remote_report(path, timeout);
+                    repo::origin_of(&remote.remote, &p.cfg.github.accounts)
+                } else {
+                    repo::Origin::Unknown
+                };
+                let extra = match metric {
+                    RankMetric::Commits => repo::commit_count(path, timeout).map(Some),
+                    RankMetric::LastCommit => repo::last_commit_time(path, timeout),
+                    RankMetric::Uncommitted => Ok(None),
+                };
+                (rep, origin, extra)
+            },
+            Some(&cb),
+        );
+        progress.finish();
+        res
+    };
+    let scanned = started.elapsed();
+
+    let mut rows: Vec<RankRow> = Vec::new();
+    let mut other_account_count = 0usize;
+    let mut no_commits_count = 0usize;
+    let mut unreadable: Vec<String> = Vec::new();
+
+    for (rep, origin, extra) in fused {
+        if origin == repo::Origin::Other {
+            other_account_count += 1;
+            continue;
+        }
+        match metric {
+            RankMetric::Commits => match extra {
+                Ok(Some(n)) => rows.push(RankRow {
+                    name: rep.name,
+                    path: rep.path,
+                    value: n,
+                }),
+                _ => unreadable.push(rep.name),
+            },
+            RankMetric::LastCommit => match extra {
+                Ok(Some(ts)) => rows.push(RankRow {
+                    name: rep.name,
+                    path: rep.path,
+                    value: ts,
+                }),
+                Ok(None) => no_commits_count += 1,
+                Err(_) => unreadable.push(rep.name),
+            },
+            RankMetric::Uncommitted => match rep.state {
+                Ok(s) => rows.push(RankRow {
+                    name: rep.name,
+                    path: rep.path,
+                    value: s.changed_files as u64,
+                }),
+                Err(_) => unreadable.push(rep.name),
+            },
+        }
+    }
+
+    rows.sort_by(|a, b| {
+        let ord = match direction {
+            RankDirection::Highest => b.value.cmp(&a.value),
+            RankDirection::Lowest => a.value.cmp(&b.value),
+        };
+        ord.then_with(|| a.path.cmp(&b.path))
+    });
+    unreadable.sort();
+
+    let _ = writeln!(
+        out,
+        "{}",
+        intent::render_read_as(&Intent::Rank { metric, direction })
+    );
+    let _ = write!(
+        out,
+        "{}",
+        render::rank_report(
+            metric,
+            direction,
+            &rows,
+            other_account_count,
+            no_commits_count,
+            &unreadable,
+            env.now_secs,
+            &p.found.errors,
+        )
+    );
+    let _ = out.flush();
+
+    if !args.explain {
+        return 0;
+    }
+
+    // Build ranking facts (note-free) for optional `--explain` wording.
+    let mut names = Vec::new();
+    let mut facts_vec = Vec::new();
+    for (i, r) in rows.iter().take(10).enumerate() {
+        names.push(clean_terminal(&r.name, '?'));
+        let (kind, pred) = match metric {
+            RankMetric::Commits => (
+                Kind::CommitCount,
+                format!(
+                    "has {} on local branches.",
+                    if r.value == 1 {
+                        "1 commit".to_string()
+                    } else {
+                        format!("{} commits", r.value)
+                    }
+                ),
+            ),
+            RankMetric::LastCommit => (
+                Kind::Summary,
+                format!(
+                    "last committed on {}.",
+                    timefmt::format_utc(r.value)
+                        .chars()
+                        .take(10)
+                        .collect::<String>()
+                ),
+            ),
+            RankMetric::Uncommitted => (
+                Kind::Uncommitted,
+                format!(
+                    "has {} uncommitted.",
+                    if r.value == 1 {
+                        "1 file".to_string()
+                    } else {
+                        format!("{} files", r.value)
+                    }
+                ),
+            ),
+        };
+        facts_vec.push(Fact {
+            id: i + 1,
+            kind,
+            subject: Some(i),
+            predicate: pred,
+        });
+    }
+    let f = Facts {
+        names,
+        facts: facts_vec,
+        omitted: 0,
+    };
+    let q = args.question.as_deref().unwrap_or("");
+    let payload = payload::build(q, &f, &payload::Options { alias: args.alias });
+    run_explain(
+        &f,
+        &payload,
+        "ranking",
+        model,
+        p,
+        args,
+        env,
+        out,
+        err,
+        started,
+        scanned,
+        Duration::ZERO,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_list_intent(
+    intent: Intent,
+    question: &str,
+    p: &Prepared,
+    args: &AskArgs,
+    model: &str,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    started: Instant,
+) -> i32 {
+    let is_attn = matches!(intent, Intent::Attention);
     let timeout = p.cfg.git_timeout();
     let workers = p.cfg.git.max_parallel;
 
@@ -103,6 +635,7 @@ pub(super) fn cmd_ask(
         &parked_paths,
         &other_paths,
     );
+
     if p.cfg.github.accounts.is_empty()
         && remotes
             .iter()
@@ -114,7 +647,6 @@ pub(super) fn cmd_ask(
         );
     }
 
-    // Run GitHub activity and notifications concurrently under a shared network cap.
     let (online, unread_notifications) = if args.online {
         let progress = StderrProgress::new("Checking GitHub", env.stderr_is_tty);
         let cb = |d: usize, t: usize| progress.update(d, t);
@@ -128,7 +660,7 @@ pub(super) fn cmd_ask(
                     .map(|l| l.items.iter().filter(|n| n.unread).count())
             });
             let act = online_activity(
-                &p,
+                p,
                 &remotes,
                 env,
                 &|i| origins[i] != repo::Origin::Other,
@@ -143,7 +675,6 @@ pub(super) fn cmd_ask(
     } else {
         (None, None)
     };
-
     let github = started.elapsed() - scanned;
 
     let attn_report = attention::build(&reports, online.as_deref(), Some(&origins));
@@ -180,28 +711,37 @@ pub(super) fn cmd_ask(
     }
 
     let style = env.style();
-    if is_instant {
-        // Print and flush the instant answer immediately (before waiting on Ollama if --explain).
-        if is_attn {
-            let _ = write!(out, "{}", attention::render_styled(&attn_report, style));
-        } else {
-            let stale_opts = crate::render::RenderOptions {
-                voice: p.voice,
-                day: env.now_secs / 86_400,
-                dirty_only: false,
-            };
-            let _ = write!(
-                out,
-                "{}",
-                crate::render::stale(&stale_report, &p.found.errors, &stale_opts)
-            );
-        }
-        let _ = out.flush();
-        if !args.explain {
-            return 0;
-        }
+    let _ = writeln!(out, "{}", intent::render_read_as(&intent));
+    if is_attn {
+        let _ = write!(out, "{}", attention::render_styled(&attn_report, style));
+    } else {
+        let stale_opts = RenderOptions {
+            voice: p.voice,
+            day: env.now_secs / 86_400,
+            dirty_only: false,
+        };
+        let _ = write!(
+            out,
+            "{}",
+            render::stale(&stale_report, &p.found.errors, &stale_opts)
+        );
+    }
+    let _ = out.flush();
+    if !args.explain {
+        return 0;
     }
 
+    let label = if is_attn {
+        "ranked attention"
+    } else {
+        "neglected"
+    };
+    run_explain(
+        &facts, &payload, label, model, p, args, env, out, err, started, scanned, github,
+    )
+}
+
+fn build_ollama(model: &str, p: &Prepared, err: &mut dyn Write) -> Result<Ollama, i32> {
     if model.is_empty() {
         let _ = writeln!(err, "ares: no model is chosen.");
         let _ = writeln!(
@@ -212,27 +752,40 @@ pub(super) fn cmd_ask(
             err,
             "`ollama list` shows the models installed on this machine."
         );
-        if !is_instant {
-            let _ = write!(out, "{}", ai_ask::render_facts(&facts));
-        }
-        return 1;
+        return Err(1);
     }
-
-    let ollama = match Ollama::new(OllamaSettings {
-        model,
+    Ollama::new(OllamaSettings {
+        model: model.to_string(),
         port: p.cfg.ai.ollama_port,
         timeout: Duration::from_secs(p.cfg.ai.timeout_secs),
         unload_after: p.cfg.ai.unload_after,
-    }) {
+    })
+    .map_err(|e| {
+        let _ = writeln!(err, "ares: {e}");
+        1
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_explain(
+    facts: &Facts,
+    payload: &payload::Payload,
+    list_label: &str,
+    model: &str,
+    p: &Prepared,
+    args: &AskArgs,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    started: Instant,
+    scanned: Duration,
+    github: Duration,
+) -> i32 {
+    let ollama = match build_ollama(model, p, err) {
         Ok(o) => o,
-        Err(e) => {
-            let _ = writeln!(err, "ares: {e}");
-            if !is_attn {
-                let _ = write!(out, "{}", ai_ask::render_facts(&facts));
-            }
-            return 1;
-        }
+        Err(code) => return code,
     };
+    let style = env.style();
     let _ = writeln!(
         err,
         "ares: facts ready in {:.1}s (local scan {:.1}s, GitHub {:.1}s)",
@@ -246,8 +799,6 @@ pub(super) fn cmd_ask(
         ollama.model(),
         p.cfg.ai.timeout_secs
     );
-    // Each statement is shown the moment it has been verified, while the
-    // model is still writing the rest.
     let typing = if env.stdout_is_tty && p.cfg.ui.animate {
         Some(TYPING_DELAY)
     } else {
@@ -258,7 +809,7 @@ pub(super) fn cmd_ask(
         "\n{}\n",
         style.paint(
             &format!(
-                "AI summary ({} via local Ollama; checked against measured facts):",
+                "AI summary ({} via local Ollama; ids, numbers, and claim words matched, meaning not verified):",
                 ollama.model()
             ),
             crate::style::Role::Dim
@@ -267,13 +818,13 @@ pub(super) fn cmd_ask(
     let asked = Instant::now();
     let result = ai_ask::ask_with(
         &payload.text,
-        &facts,
+        facts,
         args.alias,
         args.show_rejected,
         &ollama,
         &mut |c| {
-            if let Some(line) = ai_ask::render_statement(c, &facts, args.alias) {
-                if is_instant && !header_printed {
+            if let Some(line) = ai_ask::render_statement(c, facts, args.alias) {
+                if !header_printed {
                     let _ = out.write_all(summary_header.as_bytes());
                     header_printed = true;
                 }
@@ -298,18 +849,25 @@ pub(super) fn cmd_ask(
                     "ares: the model's answer was cut off; only its finished statements are shown."
                 );
             }
-            if is_instant && !header_printed {
+            if !header_printed {
                 let _ = out.write_all(summary_header.as_bytes());
             }
             let tail = ai_ask::render_tail(
                 &shown,
                 streamed,
                 &rejected,
-                &facts,
+                facts,
                 args.alias,
                 ollama.model(),
             );
             type_out(out, &tail, typing);
+            0
+        }
+        Ok(ai_ask::Asked {
+            outcome: ai_ask::Outcome::CannotAnswer,
+            ..
+        }) => {
+            let _ = writeln!(out, "\nThe measured facts do not answer this question.");
             0
         }
         Ok(ai_ask::Asked {
@@ -321,20 +879,10 @@ pub(super) fn cmd_ask(
                 let _ = write!(
                     err,
                     "{}",
-                    ai_ask::render_rejections(&rejected, &facts, args.alias)
+                    ai_ask::render_rejections(&rejected, facts, args.alias)
                 );
             }
-            if is_instant {
-                let label = if is_attn {
-                    "ranked attention"
-                } else {
-                    "neglected"
-                };
-                let _ = writeln!(err, "ares: {label} list was shown above.");
-            } else {
-                let _ = writeln!(err, "ares: showing the measured facts instead.");
-                let _ = write!(out, "{}", ai_ask::render_facts(&facts));
-            }
+            let _ = writeln!(err, "ares: {list_label} output was shown above.");
             0
         }
         Err(e) => {
@@ -343,9 +891,6 @@ pub(super) fn cmd_ask(
                 err,
                 "Without a model, `ares status` and `ares stale` show the same measured facts."
             );
-            if !is_attn {
-                let _ = write!(out, "{}", ai_ask::render_facts(&facts));
-            }
             1
         }
     }
@@ -354,9 +899,6 @@ pub(super) fn cmd_ask(
 /// Delay between characters of a typed answer.
 const TYPING_DELAY: Duration = Duration::from_millis(6);
 
-/// Write `text`, one character at a time with a short pause when `delay` is
-/// set, so an answer looks like it is being written. Flushes as it goes so
-/// each piece appears at once.
 fn type_out(out: &mut dyn Write, text: &str, delay: Option<Duration>) {
     match delay {
         None => {
@@ -374,12 +916,49 @@ fn type_out(out: &mut dyn Write, text: &str, delay: Option<Duration>) {
     let _ = out.flush();
 }
 
-fn print_dry_run(
-    args: &AskArgs,
-    facts: &facts::Facts,
-    payload: &payload::Payload,
-    out: &mut dyn Write,
-) {
+fn print_router_dry_run(args: &AskArgs, prompt: &str, repo_names: &[String], out: &mut dyn Write) {
+    let _ = writeln!(
+        out,
+        "Dry run: nothing was sent anywhere. Below is exactly what the intent router would receive."
+    );
+    let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "Size:              {} bytes, about {} tokens (an estimate)",
+        prompt.len(),
+        prompt.len().div_ceil(4)
+    );
+    let _ = writeln!(
+        out,
+        "Repository names:  {}",
+        if args.alias {
+            "replaced with R1, R2, ..."
+        } else {
+            "real names"
+        }
+    );
+    let _ = writeln!(out);
+    let _ = writeln!(out, "----- prompt begins -----");
+    let _ = write!(out, "{prompt}");
+    let _ = writeln!(out, "----- prompt ends -----");
+
+    if args.alias && !repo_names.is_empty() {
+        const SHOWN: usize = 50;
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "Alias key (this stays on your machine and is never part of the prompt):"
+        );
+        for (i, name) in repo_names.iter().take(SHOWN).enumerate() {
+            let _ = writeln!(out, "  R{} = {}", i + 1, clean_terminal(name, '?'));
+        }
+        if repo_names.len() > SHOWN {
+            let _ = writeln!(out, "  ... and {} more", repo_names.len() - SHOWN);
+        }
+    }
+}
+
+fn print_dry_run(args: &AskArgs, facts: &Facts, payload: &payload::Payload, out: &mut dyn Write) {
     let _ = writeln!(
         out,
         "Dry run: nothing was sent anywhere. Below is exactly what a model would receive."

@@ -305,7 +305,7 @@ fn rendering_an_answer_shows_citations_marks_inferred_and_lists_rejections() {
          1 statement was rejected by the checks:\n\
          \x20 - mentioned the number 77, which is not in the cited facts\n\
          \n\
-         Answered by qwen2.5:1.5b through Ollama on this machine; statements are checked against measured facts, this is a summary not advice.\n"
+         Answered by qwen2.5:1.5b through Ollama on this machine; ids, numbers, repo names, and claim words were matched against measured facts; meaning is not verified.\n"
     );
 }
 
