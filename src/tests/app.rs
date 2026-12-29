@@ -3698,3 +3698,32 @@ fn routed_rank_explain_rejects_made_up_maximum_commits_claim() {
     );
     assert_eq!(srv.requests().len(), 2);
 }
+
+#[test]
+fn exact_repo_mention_overrides_supported_intent_but_keeps_unsupported() {
+    let s = Sandbox::new();
+    let web = s.repo("webshop");
+    commit_at(&web, "init", s.env().now_secs - 3600);
+
+    // Model says neglected, question names webshop -> override to repo_status.
+    let srv = FakeHttp::serve(vec![generate(r#"{"action":"neglected","repo":null}"#)]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv.addr.port()
+    ));
+    let (c, out, err) = go(&["ask", "anything pending inside webshop?"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.starts_with("Read as: status of webshop\n"), "{out}");
+
+    // Model says unsupported, question names webshop -> keep unsupported.
+    let srv2 = FakeHttp::serve(vec![generate(r#"{"action":"unsupported","repo":null}"#)]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv2.addr.port()
+    ));
+    let (c, out, err) = go(&["ask", "should i rewrite webshop in go?"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(out.starts_with("Read as: unsupported question\n"), "{out}");
+}

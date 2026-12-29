@@ -1,6 +1,6 @@
 use crate::ai::intent::{
-    build_prompt, de_alias_name, parse, parse_detailed, render_read_as, schema, Intent,
-    RankDirection, RankMetric,
+    build_prompt, de_alias_name, find_exact_repo_mention, parse, parse_detailed, render_read_as,
+    schema, Intent, RankDirection, RankMetric,
 };
 
 #[test]
@@ -165,5 +165,25 @@ fn render_read_as_formats_clean_single_lines() {
     assert_eq!(
         render_read_as(&Intent::Unsupported),
         "Read as: unsupported question"
+    );
+}
+
+#[test]
+fn find_exact_repo_mention_matches_whole_word_unique_names_only() {
+    let names = vec!["webshop".into(), "blog-engine".into(), "app".into()];
+    assert_eq!(
+        find_exact_repo_mention("anything pending in Webshop?", &names).as_deref(),
+        Some("webshop")
+    );
+    assert_eq!(
+        find_exact_repo_mention("check blog-engine", &names).as_deref(),
+        Some("blog-engine")
+    );
+    // Substring inside a longer word does not match.
+    assert_eq!(find_exact_repo_mention("happy birthday", &names), None);
+    // Multiple distinct repo names return None.
+    assert_eq!(
+        find_exact_repo_mention("compare webshop and blog-engine", &names),
+        None
     );
 }

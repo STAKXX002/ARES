@@ -186,11 +186,15 @@ pub fn build_prompt(question: &str, raw_repo_names: &[String], alias: bool) -> S
          \"which repo had a commit most recently?\" -> {\"action\":\"newest\",\"repo\":null}\n\
          \"which repo has the oldest latest commit?\" -> {\"action\":\"oldest\",\"repo\":null}\n\
          \"which repo has the most uncommitted changes?\" -> {\"action\":\"most_uncommitted\",\"repo\":null}\n\
+         \"which repo has the most chaotic working tree?\" -> {\"action\":\"most_uncommitted\",\"repo\":null}\n\
          \"which repo has the fewest uncommitted changes?\" -> {\"action\":\"fewest_uncommitted\",\"repo\":null}\n\
+         \"which repo is the tidiest with the least changed files?\" -> {\"action\":\"fewest_uncommitted\",\"repo\":null}\n\
          \"which repos are stale?\" -> {\"action\":\"neglected\",\"repo\":null}\n\
          \"which repos have gone quiet?\" -> {\"action\":\"neglected\",\"repo\":null}\n\
+         \"which repos have had no activity for a long time?\" -> {\"action\":\"neglected\",\"repo\":null}\n\
          \"which repos need attention?\" -> {\"action\":\"attention\",\"repo\":null}\n\
          \"what should I fix first?\" -> {\"action\":\"attention\",\"repo\":null}\n\
+         \"which repos have failing checks or blocked work?\" -> {\"action\":\"attention\",\"repo\":null}\n\
          \"what is the capital of France?\" -> {\"action\":\"unsupported\",\"repo\":null}\n\
          \"delete gamma-lib\" -> {\"action\":\"unsupported\",\"repo\":null}\n\
          \n\
@@ -269,6 +273,47 @@ pub fn parse_detailed(raw: &str) -> Result<Intent, &'static str> {
         "unsupported" => Ok(Intent::Unsupported),
         _ => Err("unknown action"),
     }
+}
+
+/// Return the unique exact repository name appearing as a whole word
+/// (case-insensitive) in `question`, if exactly one distinct name matches.
+pub fn find_exact_repo_mention(question: &str, raw_repo_names: &[String]) -> Option<String> {
+    let low_q = question.to_ascii_lowercase();
+    if !low_q.is_ascii() {
+        return None;
+    }
+    let qb = low_q.as_bytes();
+    let mut matches: Vec<&String> = Vec::new();
+    for name in raw_repo_names {
+        let low_n = name.to_ascii_lowercase();
+        if low_n.is_empty() || !low_n.is_ascii() {
+            continue;
+        }
+        if matches.iter().any(|m| m.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        let nb = low_n.as_bytes();
+        let mut pos = 0;
+        let mut found = false;
+        while pos + nb.len() <= qb.len() {
+            if &qb[pos..pos + nb.len()] == nb {
+                let start_ok = pos == 0 || !is_word_byte(qb[pos - 1]);
+                let end_ok = pos + nb.len() == qb.len() || !is_word_byte(qb[pos + nb.len()]);
+                if start_ok && end_ok {
+                    found = true;
+                    break;
+                }
+            }
+            pos += 1;
+        }
+        if found {
+            matches.push(name);
+            if matches.len() > 1 {
+                return None;
+            }
+        }
+    }
+    matches.into_iter().next().cloned()
 }
 
 /// Restore the real repository name when the router used `R1`, `R2`, ...
