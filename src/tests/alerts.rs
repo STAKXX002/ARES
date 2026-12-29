@@ -6,7 +6,7 @@ use crate::cli::{
 use crate::config::{data_path_from, Config};
 use crate::repo::{RepoReport, RepoState};
 use crate::store::{AlertRow, Store};
-use crate::tests::util::{git, TempDir};
+use crate::tests::util::{git, git_merge_conflict, TempDir};
 use crate::watch::Clock;
 use std::fs;
 use std::ops::ControlFlow;
@@ -263,12 +263,7 @@ fn create_conflicted_repo(dir: &Path) {
     git(dir, &["checkout", "-q", "main"]);
     fs::write(dir.join("shared.txt"), "main\n").unwrap();
     git(dir, &["commit", "-q", "-am", "main"]);
-    let _ = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["merge", "other"])
-        .output()
-        .unwrap();
+    git_merge_conflict(dir, "other");
 }
 
 #[test]
@@ -363,12 +358,7 @@ fn watch_alerts_once_across_restart_logs_count_and_excludes_notes() {
         &mut o3,
         &mut e3,
     );
-    let _ = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&repo)
-        .args(["merge", "other"])
-        .output()
-        .unwrap();
+    git_merge_conflict(&repo, "other");
     let (mut o4, mut e4) = (Vec::new(), Vec::new());
     app::watch_with_clock(
         &crate::cli::Global::default(),

@@ -2,7 +2,9 @@
 
 use crate::app::{run, Env};
 use crate::store::Store;
-use crate::tests::util::{git, http_response, Behavior, FakeGh, FakeHttp, Route, TempDir};
+use crate::tests::util::{
+    git, git_merge_conflict, http_response, Behavior, FakeGh, FakeHttp, Route, TempDir,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -2527,30 +2529,16 @@ fn today_runs_offline_without_ai_or_db_and_caps_needs_you() {
 fn today_conflicted_repo_end_to_end_shows_conflict_first() {
     let s = Sandbox::new();
     let r = s.repo("conflict-repo");
-    let run_git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&r)
-            .args(args)
-            .env("GIT_AUTHOR_NAME", "Test")
-            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
-            .output()
-            .unwrap();
-        out.status.success()
-    };
     fs::write(r.join("shared.txt"), "base\n").unwrap();
-    assert!(run_git(&["add", "shared.txt"]));
-    assert!(run_git(&["commit", "-m", "base"]));
-    assert!(run_git(&["checkout", "-b", "other"]));
+    git(&r, &["add", "shared.txt"]);
+    git(&r, &["commit", "-q", "-m", "base"]);
+    git(&r, &["checkout", "-q", "-b", "other"]);
     fs::write(r.join("shared.txt"), "from other\n").unwrap();
-    assert!(run_git(&["commit", "-am", "other"]));
-    assert!(run_git(&["checkout", "-"]));
+    git(&r, &["commit", "-q", "-am", "other"]);
+    git(&r, &["checkout", "-q", "-"]);
     fs::write(r.join("shared.txt"), "from main\n").unwrap();
-    assert!(run_git(&["commit", "-am", "main"]));
-    // Merge creates a real conflict (exit code non-zero expected).
-    let _ = run_git(&["merge", "other"]);
+    git(&r, &["commit", "-q", "-am", "main"]);
+    git_merge_conflict(&r, "other");
 
     s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
     let (c, out, err) = go(&[], &s.env());

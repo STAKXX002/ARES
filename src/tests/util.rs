@@ -60,6 +60,34 @@ pub fn git(dir: &Path, args: &[&str]) {
     );
 }
 
+/// Run `git merge <branch>` with the same isolated identity and config as
+/// [`git`], asserting that it produces a merge conflict instead of aborting.
+pub fn git_merge_conflict(dir: &Path, branch: &str) {
+    let out = Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
+        .arg("-C")
+        .arg(dir)
+        .args(["merge", branch])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("git must be installed to run these tests");
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !out.status.success(),
+        "expected git merge {branch} to conflict, but it succeeded: {combined}"
+    );
+    assert!(
+        combined.contains("CONFLICT"),
+        "expected merge conflict from git merge {branch}, got: {combined}"
+    );
+}
+
 pub fn init_repo() -> TempDir {
     let t = TempDir::new();
     git(t.path(), &["init", "-q", "-b", "main"]);
