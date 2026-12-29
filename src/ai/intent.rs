@@ -48,6 +48,8 @@ pub enum Intent {
     },
     Neglected,
     Attention,
+    CiStatus,
+    OpenPrs,
     Unsupported,
 }
 
@@ -69,6 +71,8 @@ pub fn schema() -> Value {
                     "fewest_uncommitted",
                     "neglected",
                     "attention",
+                    "ci_status",
+                    "open_prs",
                     "unsupported"
                 ]
             },
@@ -176,6 +180,8 @@ pub fn build_prompt(question: &str, raw_repo_names: &[String], alias: bool) -> S
          - fewest_uncommitted: repository with the fewest uncommitted/dirty changes\n\
          - neglected: repositories with no recent commits\n\
          - attention: repositories needing action or focus\n\
+         - ci_status: GitHub Actions CI status (passing, failing, running, or unknown)\n\
+         - open_prs: open pull requests on GitHub\n\
          - unsupported: anything else, outside scope, or asking for opinions/edits\n\
          \n\
          Examples (dummy names, not real repositories):\n\
@@ -195,6 +201,10 @@ pub fn build_prompt(question: &str, raw_repo_names: &[String], alias: bool) -> S
          \"which repos need attention?\" -> {\"action\":\"attention\",\"repo\":null}\n\
          \"what should I fix first?\" -> {\"action\":\"attention\",\"repo\":null}\n\
          \"which repos have failing checks or blocked work?\" -> {\"action\":\"attention\",\"repo\":null}\n\
+         \"which repos have failing builds?\" -> {\"action\":\"ci_status\",\"repo\":null}\n\
+         \"what is the CI status across my projects?\" -> {\"action\":\"ci_status\",\"repo\":null}\n\
+         \"which repos have open pull requests?\" -> {\"action\":\"open_prs\",\"repo\":null}\n\
+         \"are there any PRs waiting for review?\" -> {\"action\":\"open_prs\",\"repo\":null}\n\
          \"what is the capital of France?\" -> {\"action\":\"unsupported\",\"repo\":null}\n\
          \"delete gamma-lib\" -> {\"action\":\"unsupported\",\"repo\":null}\n\
          \n\
@@ -270,6 +280,8 @@ pub fn parse_detailed(raw: &str) -> Result<Intent, &'static str> {
         }),
         "neglected" => Ok(Intent::Neglected),
         "attention" => Ok(Intent::Attention),
+        "ci_status" => Ok(Intent::CiStatus),
+        "open_prs" => Ok(Intent::OpenPrs),
         "unsupported" => Ok(Intent::Unsupported),
         _ => Err("unknown action"),
     }
@@ -344,6 +356,8 @@ pub fn render_read_as(intent: &Intent) -> String {
         }
         Intent::Neglected => "Read as: neglected repositories".to_string(),
         Intent::Attention => "Read as: attention list".to_string(),
+        Intent::CiStatus => "Read as: CI status".to_string(),
+        Intent::OpenPrs => "Read as: open pull requests".to_string(),
         Intent::Unsupported => "Read as: unsupported question".to_string(),
     }
 }

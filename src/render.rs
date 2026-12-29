@@ -1736,6 +1736,7 @@ pub fn rank_report(
     rows: &[RankRow],
     other_account_count: usize,
     no_commits_count: usize,
+    clean_omitted: usize,
     unreadable: &[String],
     now: u64,
     scan_errors: &[(PathBuf, String)],
@@ -1757,10 +1758,21 @@ pub fn rank_report(
     };
 
     if rows.is_empty() {
-        out.push(format!(
-            "No eligible repositories to rank by {}.",
-            metric.label()
-        ));
+        if metric == RankMetric::Uncommitted && clean_omitted > 0 {
+            out.push(format!(
+                "All {} clean (0 uncommitted files).",
+                count(
+                    clean_omitted as u64,
+                    "eligible repository is",
+                    "eligible repositories are"
+                )
+            ));
+        } else {
+            out.push(format!(
+                "No eligible repositories to rank by {}.",
+                metric.label()
+            ));
+        }
     } else {
         let top_val = rows[0].value;
         let tied: Vec<String> = rows
@@ -1776,6 +1788,9 @@ pub fn rank_report(
         let (single_verb, tie_label) = match (metric, direction) {
             (RankMetric::LastCommit, RankDirection::Highest) => ("is most recent", "most recent"),
             (RankMetric::LastCommit, RankDirection::Lowest) => ("is oldest", "oldest"),
+            (RankMetric::Uncommitted, RankDirection::Lowest) if top_val == 0 => {
+                ("is cleanest", "cleanest")
+            }
             (_, RankDirection::Highest) => ("is highest", "highest"),
             (_, RankDirection::Lowest) => ("is lowest", "lowest"),
         };
@@ -1823,6 +1838,17 @@ pub fn rank_report(
             count(no_commits_count as u64, "repository", "repositories")
         ));
     }
+    if metric == RankMetric::Uncommitted && !rows.is_empty() && clean_omitted > 0 {
+        notes.push(format!(
+            "{} clean {} omitted",
+            clean_omitted,
+            if clean_omitted == 1 {
+                "repository"
+            } else {
+                "repositories"
+            }
+        ));
+    }
     if !notes.is_empty() {
         out.push(String::new());
         out.push(format!("Note: {}.", notes.join("; ")));
@@ -1830,6 +1856,374 @@ pub fn rank_report(
     if !unreadable.is_empty() {
         let cleaned: Vec<String> = unreadable.iter().map(|n| clean(n)).collect();
         out.push(format!("unreadable: {}", list_names(&cleaned)));
+    }
+
+    push_scan_warnings(&mut out, scan_errors);
+    join_lines(out)
+}
+
+/// Render GitHub CI status across eligible repositories.
+/// Failed checks and `ci_error` entries are always listed as unknown, never green.
+pub fn ci_status(
+    remotes: &[RemoteReport],
+    online: &[Option<Result<Activity, String>>],
+    origins: &[crate::repo::Origin],
+    scan_errors: &[(PathBuf, String)],
+    style: Style,
+) -> String {
+    let mut failing: Vec<String> = Vec::new();
+    let mut unknown: Vec<String> = Vec::new();
+    let mut running: Vec<String> = Vec::new();
+    let mut other: Vec<String> = Vec::new();
+    let mut passing: Vec<String> = Vec::new();
+    let mut no_ci: Vec<String> = Vec::new();
+    let mut other_account = 0usize;
+    let mut non_github = 0usize;
+
+    for (i, r) in remotes.iter().enumerate() {
+        if origins.get(i).copied() == Some(crate::repo::Origin::Other) {
+            other_account += 1;
+            continue;
+        }
+        let name = clean(&r.name);
+        match (&r.remote, online.get(i)) {
+            (Err(e), _) => {
+                unknown.push(format!(
+                    "{name}: {}",
+                    style.badge(
+                        Symbol::Error,
+                        &format!("unknown ({})", clean(&single_line(e)))
+                    )
+                ));
+            }
+            (Ok(Remote::GitHub(_)), Some(Some(Err(e)))) => {
+                unknown.push(format!(
+                    "{name}: {}",
+                    style.badge(
+                        Symbol::Error,
+                        &format!("unknown ({})", clean(&single_line(e)))
+                    )
+                ));
+            }
+            (Ok(Remote::GitHub(_)), Some(Some(Ok(a)))) => {
+                let mut parts: Vec<String> = Vec::new();
+                let mut default_failing = false;
+                let mut default_running = false;
+                let mut default_other = false;
+                let mut default_passing = false;
+                let mut default_unknown = false;
+
+                match (&a.ci, &a.ci_error) {
+                    (Some(c), _) => {
+                        let on = c
+                            .branch
+                            .as_deref()
+                            .map(|b| format!(" on {}", clean(b)))
+                            .unwrap_or_default();
+                        match c.state() {
+                            CiState::Failing => {
+                                default_failing = true;
+                                let wf = c
+                                    .workflow
+                                    .as_deref()
+                                    .filter(|w| !w.is_empty())
+                                    .map(|w| format!(" ({})", clean(w)))
+                                    .unwrap_or_default();
+                                parts.push(
+                                    style.badge(Symbol::FailingCi, &format!("CI failing{on}{wf}")),
+                                );
+                            }
+                            CiState::Running => {
+                                default_running = true;
+                                parts.push(format!("CI running{on}"));
+                            }
+                            CiState::Passing => {
+                                default_passing = true;
+                                if a.other_branch_failures.is_empty() {
+                                    parts.push(
+                                        style.badge(Symbol::Clean, &format!("CI passing{on}")),
+                                    );
+                                } else {
+                                    parts.push(format!("CI passing{on}"));
+                                }
+                            }
+                            CiState::Other(s) => {
+                                default_other = true;
+                                parts.push(format!("CI {}{on}", clean(&s)));
+                            }
+                        }
+                    }
+                    (None, Some(e)) => {
+                        default_unknown = true;
+                        parts.push(style.badge(
+                            Symbol::Error,
+                            &format!("unknown ({})", clean(&single_line(e))),
+                        ));
+                    }
+                    (None, None) => {}
+                }
+
+                if !a.other_branch_failures.is_empty() {
+                    let items: Vec<String> = a
+                        .other_branch_failures
+                        .iter()
+                        .map(|fb| {
+                            let wfs = fb
+                                .workflows
+                                .iter()
+                                .map(|w| clean(w))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            format!("{} ({wfs})", clean(&fb.branch))
+                        })
+                        .collect();
+                    parts.push(style.badge(
+                        Symbol::FailingCi,
+                        &format!("failing on {}", items.join(", ")),
+                    ));
+                }
+
+                if default_failing || !a.other_branch_failures.is_empty() {
+                    failing.push(format!("{name}: {}", parts.join("; ")));
+                } else if default_unknown {
+                    unknown.push(format!("{name}: {}", parts.join("; ")));
+                } else if default_running {
+                    running.push(format!("{name}: {}", parts.join("; ")));
+                } else if default_other {
+                    other.push(format!("{name}: {}", parts.join("; ")));
+                } else if default_passing {
+                    passing.push(format!("{name}: {}", parts.join("; ")));
+                } else {
+                    no_ci.push(name);
+                }
+            }
+            (Ok(Remote::GitHub(_)), _) => {
+                unknown.push(format!(
+                    "{name}: {}",
+                    style.badge(Symbol::Error, "unknown (not checked)")
+                ));
+            }
+            _ => {
+                non_github += 1;
+            }
+        }
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    let checked_total =
+        failing.len() + unknown.len() + running.len() + other.len() + passing.len() + no_ci.len();
+    if checked_total == 0 {
+        out.push("No eligible GitHub repositories found.".to_string());
+    } else {
+        let mut head: Vec<String> = Vec::new();
+        if !failing.is_empty() {
+            head.push(format!("{} failing", failing.len()));
+        }
+        if !unknown.is_empty() {
+            head.push(format!("{} unknown", unknown.len()));
+        }
+        if !running.is_empty() {
+            head.push(format!("{} running", running.len()));
+        }
+        if !other.is_empty() {
+            head.push(format!("{} other", other.len()));
+        }
+        if !passing.is_empty() {
+            head.push(format!("{} passing", passing.len()));
+        }
+        if !no_ci.is_empty() {
+            head.push(format!("{} with no CI runs", no_ci.len()));
+        }
+        out.push(format!(
+            "{}: {}.",
+            count(
+                checked_total as u64,
+                "GitHub repository",
+                "GitHub repositories"
+            ),
+            head.join(", ")
+        ));
+    }
+
+    let sections = [
+        ("Failing", &failing),
+        ("Unknown (check failed)", &unknown),
+        ("Running", &running),
+        ("Other", &other),
+        ("Passing", &passing),
+    ];
+    for (title, lines) in sections {
+        if !lines.is_empty() {
+            out.push(String::new());
+            out.push(format!("{title}:"));
+            for line in lines {
+                out.push(format!("  {line}"));
+            }
+        }
+    }
+    if !no_ci.is_empty() {
+        out.push(String::new());
+        out.push(format!("No CI runs: {}", list_names(&no_ci)));
+    }
+
+    let mut notes: Vec<String> = Vec::new();
+    if other_account > 0 {
+        notes.push(format!(
+            "{} from other accounts skipped",
+            count(other_account as u64, "clone", "clones")
+        ));
+    }
+    if non_github > 0 {
+        notes.push(format!(
+            "{} non-GitHub {} skipped",
+            non_github,
+            if non_github == 1 {
+                "repository"
+            } else {
+                "repositories"
+            }
+        ));
+    }
+    if !notes.is_empty() {
+        out.push(String::new());
+        out.push(format!("Note: {}.", notes.join("; ")));
+    }
+
+    push_scan_warnings(&mut out, scan_errors);
+    join_lines(out)
+}
+
+/// Render open pull request counts across eligible GitHub repositories.
+/// Failed checks are always listed under `unknown:`, never as zero/green.
+pub fn open_prs(
+    remotes: &[RemoteReport],
+    online: &[Option<Result<Activity, String>>],
+    origins: &[crate::repo::Origin],
+    scan_errors: &[(PathBuf, String)],
+    style: Style,
+) -> String {
+    let mut with_prs: Vec<(String, PathBuf, u64, bool)> = Vec::new();
+    let mut unknown: Vec<String> = Vec::new();
+    let mut other_account = 0usize;
+    let mut non_github = 0usize;
+    let mut checked_ok = 0usize;
+
+    for (i, r) in remotes.iter().enumerate() {
+        if origins.get(i).copied() == Some(crate::repo::Origin::Other) {
+            other_account += 1;
+            continue;
+        }
+        let name = clean(&r.name);
+        match (&r.remote, online.get(i)) {
+            (Err(e), _) => {
+                unknown.push(format!(
+                    "{name}: {}",
+                    style.badge(
+                        Symbol::Error,
+                        &format!("unknown ({})", clean(&single_line(e)))
+                    )
+                ));
+            }
+            (Ok(Remote::GitHub(_)), Some(Some(Err(e)))) => {
+                unknown.push(format!(
+                    "{name}: {}",
+                    style.badge(
+                        Symbol::Error,
+                        &format!("unknown ({})", clean(&single_line(e)))
+                    )
+                ));
+            }
+            (Ok(Remote::GitHub(_)), Some(Some(Ok(a)))) => {
+                checked_ok += 1;
+                if a.open_prs > 0 {
+                    with_prs.push((name, r.path.clone(), a.open_prs as u64, a.prs_capped));
+                }
+            }
+            (Ok(Remote::GitHub(_)), _) => {
+                unknown.push(format!(
+                    "{name}: {}",
+                    style.badge(Symbol::Error, "unknown (not checked)")
+                ));
+            }
+            _ => {
+                non_github += 1;
+            }
+        }
+    }
+
+    with_prs.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+
+    let mut out: Vec<String> = Vec::new();
+    if checked_ok == 0 && unknown.is_empty() {
+        out.push("No eligible GitHub repositories found.".to_string());
+    } else if with_prs.is_empty() {
+        if unknown.is_empty() {
+            out.push("No open pull requests found.".to_string());
+        } else {
+            out.push(
+                "No open pull requests found in the repositories that could be checked."
+                    .to_string(),
+            );
+        }
+    } else {
+        let total_prs: u64 = with_prs.iter().map(|r| r.2).sum();
+        let any_capped = with_prs.iter().any(|r| r.3);
+        let suffix = if any_capped { "+" } else { "" };
+        out.push(format!(
+            "{total_prs}{suffix} open {} across {}.",
+            if total_prs == 1 && !any_capped {
+                "pull request"
+            } else {
+                "pull requests"
+            },
+            count(with_prs.len() as u64, "repository", "repositories")
+        ));
+        let name_w = with_prs
+            .iter()
+            .map(|(n, _, _, _)| n.chars().count())
+            .max()
+            .unwrap_or(0)
+            .min(MAX_NAME_WIDTH);
+        out.push(String::new());
+        for (name, _, n, capped) in &with_prs {
+            let text = if *capped {
+                format!("{n}+ open PRs")
+            } else {
+                format!("{n} open {}", if *n == 1 { "PR" } else { "PRs" })
+            };
+            out.push(format!("  {name:<name_w$}  {text}"));
+        }
+    }
+
+    if !unknown.is_empty() {
+        out.push(String::new());
+        out.push("Unknown (check failed):".to_string());
+        for line in &unknown {
+            out.push(format!("  {line}"));
+        }
+    }
+
+    let mut notes: Vec<String> = Vec::new();
+    if other_account > 0 {
+        notes.push(format!(
+            "{} from other accounts skipped",
+            count(other_account as u64, "clone", "clones")
+        ));
+    }
+    if non_github > 0 {
+        notes.push(format!(
+            "{} non-GitHub {} skipped",
+            non_github,
+            if non_github == 1 {
+                "repository"
+            } else {
+                "repositories"
+            }
+        ));
+    }
+    if !notes.is_empty() {
+        out.push(String::new());
+        out.push(format!("Note: {}.", notes.join("; ")));
     }
 
     push_scan_warnings(&mut out, scan_errors);

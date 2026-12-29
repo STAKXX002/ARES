@@ -105,12 +105,16 @@ pub(super) fn cmd_ask(
                 }
             }
             // If the question contains the exact name of one discovered repo
-            // and the model did not say unsupported (and is not a comparison
-            // using "than"), treat it as repo_status.
+            // and the model did not say unsupported/ci_status/open_prs (and is
+            // not a comparison using "than"), treat it as repo_status.
             let is_comparison = question
                 .split(|c: char| !c.is_ascii_alphanumeric())
                 .any(|w| w.eq_ignore_ascii_case("than"));
-            if !matches!(parsed, Intent::Unsupported) && !is_comparison {
+            if !matches!(
+                parsed,
+                Intent::Unsupported | Intent::CiStatus | Intent::OpenPrs
+            ) && !is_comparison
+            {
                 if let Some(name) = intent::find_exact_repo_mention(question, &repo_names) {
                     parsed = Intent::RepoStatus { name };
                 }
@@ -173,6 +177,9 @@ pub(super) fn cmd_ask(
             err,
             started,
         ),
+        Intent::CiStatus | Intent::OpenPrs => {
+            handle_github_intent(routed, question, &p, args, &model, env, out, err, started)
+        }
         Intent::Unsupported => {
             let _ = writeln!(out, "{}", intent::render_read_as(&Intent::Unsupported));
             let _ = writeln!(
@@ -431,6 +438,7 @@ fn handle_rank(
     let mut rows: Vec<RankRow> = Vec::new();
     let mut other_account_count = 0usize;
     let mut no_commits_count = 0usize;
+    let mut clean_omitted = 0usize;
     let mut unreadable: Vec<String> = Vec::new();
 
     for (rep, origin, extra) in fused {
@@ -457,11 +465,18 @@ fn handle_rank(
                 Err(_) => unreadable.push(rep.name),
             },
             RankMetric::Uncommitted => match rep.state {
-                Ok(s) => rows.push(RankRow {
-                    name: rep.name,
-                    path: rep.path,
-                    value: s.changed_files as u64,
-                }),
+                Ok(s) => {
+                    // Omit zero rows only for highest uncommitted; keep them for lowest.
+                    if direction == RankDirection::Highest && s.changed_files == 0 {
+                        clean_omitted += 1;
+                    } else {
+                        rows.push(RankRow {
+                            name: rep.name,
+                            path: rep.path,
+                            value: s.changed_files as u64,
+                        });
+                    }
+                }
                 Err(_) => unreadable.push(rep.name),
             },
         }
@@ -481,6 +496,18 @@ fn handle_rank(
         "{}",
         intent::render_read_as(&Intent::Rank { metric, direction })
     );
+    let q_text = args.question.as_deref().unwrap_or("");
+    if metric == RankMetric::LastCommit
+        && q_text.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| {
+            let l = w.to_ascii_lowercase();
+            matches!(l.as_str(), "push" | "pushed" | "pushes" | "pushing")
+        })
+    {
+        let _ = writeln!(
+            out,
+            "Note: push times are not stored locally; ranked by last local commit time instead."
+        );
+    }
     let _ = write!(
         out,
         "{}",
@@ -490,6 +517,7 @@ fn handle_rank(
             &rows,
             other_account_count,
             no_commits_count,
+            clean_omitted,
             &unreadable,
             env.now_secs,
             &p.found.errors,
@@ -568,6 +596,109 @@ fn handle_rank(
         scanned,
         Duration::ZERO,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_github_intent(
+    intent: Intent,
+    question: &str,
+    p: &Prepared,
+    args: &AskArgs,
+    model: &str,
+    env: &Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    started: Instant,
+) -> i32 {
+    let _ = writeln!(out, "{}", intent::render_read_as(&intent));
+    if !args.online {
+        let _ = writeln!(
+            out,
+            "This question needs --online to check GitHub (via your gh login). Re-run with --online."
+        );
+        return 1;
+    }
+
+    let remotes = repo::remote_reports(&p.found.repos, p.cfg.git_timeout(), p.cfg.git.max_parallel);
+    let origins: Vec<repo::Origin> = remotes
+        .iter()
+        .map(|r| repo::origin_of(&r.remote, &p.cfg.github.accounts))
+        .collect();
+    let scanned = started.elapsed();
+
+    let online = {
+        let progress = StderrProgress::new("Checking GitHub", env.stderr_is_tty);
+        let cb = |d: usize, t: usize| progress.update(d, t);
+        let sem =
+            gh::fetch::Semaphore::new(p.cfg.git.max_parallel.min(gh::fetch::MAX_NETWORK_WORKERS));
+        let res = online_activity(
+            p,
+            &remotes,
+            env,
+            &|i| origins[i] != repo::Origin::Other,
+            &sem,
+            Some(&cb),
+        );
+        progress.finish();
+        res
+    };
+    let github = started.elapsed() - scanned;
+
+    let style = env.style();
+    let rendered = match intent {
+        Intent::CiStatus => render::ci_status(&remotes, &online, &origins, &p.found.errors, style),
+        Intent::OpenPrs => render::open_prs(&remotes, &online, &origins, &p.found.errors, style),
+        _ => unreachable!(),
+    };
+    let _ = write!(out, "{rendered}");
+    let _ = out.flush();
+
+    let mut attempted = 0usize;
+    let mut failed = 0usize;
+    for res in online.iter().flatten() {
+        attempted += 1;
+        if res.is_err() {
+            failed += 1;
+        }
+    }
+
+    if args.explain {
+        let reports =
+            repo::inspect_all(&p.found.repos, p.cfg.git_timeout(), p.cfg.git.max_parallel);
+        let stale_report = stale::StaleReport {
+            days: p.cfg.stale.days,
+            total: reports.len(),
+            ..stale::StaleReport::default()
+        };
+        let f = facts::build_with_parked(
+            &reports,
+            &stale_report,
+            Some(&online),
+            Some(&origins),
+            None,
+            None,
+            None,
+        );
+        let payload = payload::build(question, &f, &payload::Options { alias: args.alias });
+        let label = if matches!(intent, Intent::CiStatus) {
+            "CI status"
+        } else {
+            "open pull requests"
+        };
+        let code = run_explain(
+            &f, &payload, label, model, p, args, env, out, err, started, scanned, github,
+        );
+        if attempted > 0 && failed == attempted {
+            return 1;
+        }
+        return code;
+    }
+
+    if attempted > 0 && failed == attempted {
+        1
+    } else {
+        0
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

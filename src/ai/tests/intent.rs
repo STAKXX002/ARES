@@ -21,6 +21,8 @@ fn schema_has_two_closed_fields_action_and_repo() {
             "fewest_uncommitted",
             "neglected",
             "attention",
+            "ci_status",
+            "open_prs",
             "unsupported"
         ])
     );
