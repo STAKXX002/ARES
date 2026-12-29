@@ -3746,3 +3746,237 @@ fn exact_repo_mention_overrides_supported_intent_but_keeps_unsupported() {
         "{out}"
     );
 }
+
+#[test]
+fn ask_ci_status_and_open_prs_require_online_without_calling_gh() {
+    let s = Sandbox::new();
+    let web = s.repo("webshop");
+    git(
+        &web,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/me/webshop.git",
+        ],
+    );
+    let gh = FakeGh::new(&[]);
+
+    for (reply, header) in [
+        (
+            r#"{"action":"ci_status","repo":null}"#,
+            "Read as: CI status",
+        ),
+        (
+            r#"{"action":"open_prs","repo":null}"#,
+            "Read as: open pull requests",
+        ),
+    ] {
+        let srv = FakeHttp::serve(vec![generate(reply)]);
+        s.write_config(&format!(
+            "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+            s.code().display(),
+            srv.addr.port()
+        ));
+        let (c, out, err) = go(&["ask", "github question"], &with_gh(&s, &gh));
+        assert_eq!(c, 1, "{err}");
+        assert!(out.starts_with(&format!("{header}\n")), "{out}");
+        assert!(out.contains("needs --online"), "{out}");
+        assert!(gh.calls().is_empty(), "gh must not be called offline");
+    }
+}
+
+#[test]
+fn ask_ci_status_online_skips_override_excludes_other_accounts_and_marks_errors_unknown() {
+    let s = Sandbox::new();
+    let web = s.repo("webshop");
+    git(
+        &web,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/me/webshop.git",
+        ],
+    );
+    let broken = s.repo("blog-engine");
+    git(
+        &broken,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/me/blog-engine.git",
+        ],
+    );
+    let clone = s.repo("weather-cli");
+    git(
+        &clone,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/someone-else/weather-cli.git",
+        ],
+    );
+
+    let gh = FakeGh::new(&[
+        Route::ok(
+            "repos/me/webshop",
+            r#"{"private": false, "archived": false, "fork": false, "default_branch": "main",
+                "pushed_at": "2024-01-01T00:00:00Z", "open_issues_count": 2}"#,
+        ),
+        Route::ok("repos/me/webshop/pulls*", r#"[{"number": 1}]"#),
+        Route::ok(
+            "repos/me/webshop/actions/runs*",
+            r#"{"workflow_runs": [{"name": "ci", "status": "completed", "conclusion": "failure", "head_branch": "main", "event": "push"}]}"#,
+        ),
+        Route::fail("repos/me/blog-engine*", 1, "boom"),
+    ]);
+
+    let srv = FakeHttp::serve(vec![generate(r#"{"action":"ci_status","repo":"webshop"}"#)]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[github]\naccounts = [\"me\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv.addr.port()
+    ));
+
+    // Contains repo name `webshop` -> override must NOT replace `ci_status`.
+    let (c, out, err) = go(
+        &["ask", "is CI failing on webshop?", "--online"],
+        &with_gh(&s, &gh),
+    );
+    assert_eq!(c, 0, "{err}");
+    assert!(out.starts_with("Read as: CI status\n"), "{out}");
+    assert!(out.contains("1 failing, 1 unknown"), "{out}");
+    assert!(
+        out.contains("webshop: [CI] CI failing on main (ci)"),
+        "{out}"
+    );
+    assert!(out.contains("blog-engine: ERR unknown"), "{out}");
+    assert!(!out.contains("blog-engine: ok"), "{out}");
+    assert!(out.contains("1 clone from other accounts skipped"), "{out}");
+    assert!(
+        !gh.calls().iter().any(|call| call.contains("weather-cli")),
+        "other-account clone must not be queried: {:?}",
+        gh.calls()
+    );
+}
+
+#[test]
+fn ask_open_prs_online_lists_counts_and_exits_1_when_all_fail() {
+    let s = Sandbox::new();
+    let web = s.repo("webshop");
+    git(
+        &web,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/me/webshop.git",
+        ],
+    );
+    let gh_ok = FakeGh::new(&[
+        Route::ok(
+            "repos/me/webshop",
+            r#"{"private": false, "archived": false, "fork": false, "default_branch": "main",
+                "pushed_at": "2024-01-01T00:00:00Z", "open_issues_count": 3}"#,
+        ),
+        Route::ok(
+            "repos/me/webshop/pulls*",
+            r#"[{"number": 1}, {"number": 2}]"#,
+        ),
+        Route::ok("repos/me/webshop/actions/runs*", r#"{"workflow_runs": []}"#),
+    ]);
+    let srv_ok = FakeHttp::serve(vec![generate(r#"{"action":"open_prs","repo":null}"#)]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[github]\naccounts = [\"me\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv_ok.addr.port()
+    ));
+    let (c, out, err) = go(&["ask", "any open PRs?", "--online"], &with_gh(&s, &gh_ok));
+    assert_eq!(c, 0, "{err}");
+    assert!(out.starts_with("Read as: open pull requests\n"), "{out}");
+    assert!(
+        out.contains("2 open pull requests across 1 repository."),
+        "{out}"
+    );
+    assert!(out.contains("webshop  2 open PRs"), "{out}");
+
+    let gh_fail = FakeGh::new(&[Route::fail("repos/me/webshop*", 1, "down")]);
+    let srv_fail = FakeHttp::serve(vec![generate(r#"{"action":"open_prs","repo":null}"#)]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[github]\naccounts = [\"me\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv_fail.addr.port()
+    ));
+    let (c, out, _) = go(
+        &["ask", "any open PRs?", "--online"],
+        &with_gh(&s, &gh_fail),
+    );
+    assert_eq!(c, 1);
+    assert!(out.contains("webshop: ERR unknown"), "{out}");
+}
+
+#[test]
+fn uncommitted_ranking_omits_zero_only_for_highest_and_push_note_prints_on_last_commit() {
+    let s = Sandbox::new();
+    let now = s.env().now_secs;
+    let dirty = s.repo("webshop");
+    commit_at(&dirty, "c1", now - 100);
+    fs::write(dirty.join("wip.txt"), "x\n").unwrap();
+    let clean_a = s.repo("blog-engine");
+    commit_at(&clean_a, "c1", now - 200);
+    let clean_b = s.repo("chess-bot");
+    commit_at(&clean_b, "c1", now - 300);
+
+    // Highest uncommitted omits clean repos.
+    let srv_high = FakeHttp::serve(vec![generate(
+        r#"{"action":"most_uncommitted","repo":null}"#,
+    )]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv_high.addr.port()
+    ));
+    let (c, out, err) = go(&["ask", "most dirty files?"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(
+        out.contains("webshop is highest with 1 uncommitted file."),
+        "{out}"
+    );
+    assert!(!out.contains("blog-engine"), "{out}");
+    assert!(out.contains("Note: 2 clean repositories omitted."), "{out}");
+
+    // Lowest uncommitted keeps clean repos as a tie for cleanest.
+    let srv_low = FakeHttp::serve(vec![generate(
+        r#"{"action":"fewest_uncommitted","repo":null}"#,
+    )]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv_low.addr.port()
+    ));
+    let (c, out, err) = go(&["ask", "cleanest repo?"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(
+        out.contains("blog-engine, chess-bot tie for cleanest with 0 uncommitted files."),
+        "{out}"
+    );
+
+    // "push" wording on last_commit ranking explains fallback to local commit time.
+    let srv_push = FakeHttp::serve(vec![generate(r#"{"action":"newest","repo":null}"#)]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv_push.addr.port()
+    ));
+    let (c, out, err) = go(&["ask", "which repo did I push to last?"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(
+        out.contains(
+            "Note: push times are not stored locally; ranked by last local commit time instead."
+        ),
+        "{out}"
+    );
+}

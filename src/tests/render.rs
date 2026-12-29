@@ -1631,3 +1631,247 @@ fn today_pick_up_ranks_by_latest_note_file_or_commit_and_clamps_future_mtime() {
         "{out_future_only}"
     );
 }
+
+fn gh_remote(name: &str, owner: &str) -> RemoteReport {
+    RemoteReport {
+        path: PathBuf::from(format!("/r/{name}")),
+        name: name.into(),
+        remote: Ok(Remote::GitHub(RepoRef {
+            owner: owner.into(),
+            name: name.into(),
+        })),
+    }
+}
+
+fn sample_activity() -> Activity {
+    Activity {
+        private: false,
+        archived: false,
+        fork: false,
+        default_branch: Some("main".into()),
+        pushed_at: None,
+        open_prs: 0,
+        prs_capped: false,
+        open_issues: Some(0),
+        ci: None,
+        ci_error: None,
+        other_branch_failures: Vec::new(),
+        sync: None,
+    }
+}
+
+#[test]
+fn ci_status_lists_failed_checks_as_unknown_never_green() {
+    let remotes = vec![
+        gh_remote("webshop", "me"),
+        gh_remote("blog-engine", "me"),
+        gh_remote("chess-bot", "me"),
+        gh_remote("weather-cli", "me"),
+        gh_remote("recipe-api", "me"),
+        gh_remote("vendor-lib", "other"),
+        RemoteReport {
+            path: PathBuf::from("/r/dotfiles"),
+            name: "dotfiles".into(),
+            remote: Ok(Remote::None),
+        },
+    ];
+    let failing = Activity {
+        ci: Some(Ci {
+            status: "completed".into(),
+            conclusion: Some("failure".into()),
+            branch: Some("main".into()),
+            workflow: Some("build".into()),
+            updated_at: None,
+        }),
+        ..sample_activity()
+    };
+    let passing = Activity {
+        ci: Some(Ci {
+            status: "completed".into(),
+            conclusion: Some("success".into()),
+            branch: Some("main".into()),
+            workflow: Some("test".into()),
+            updated_at: None,
+        }),
+        ..sample_activity()
+    };
+    let ci_err = Activity {
+        ci: None,
+        ci_error: Some("502 Bad Gateway".into()),
+        ..sample_activity()
+    };
+    let online = vec![
+        Some(Ok(failing)),
+        Some(Ok(passing)),
+        Some(Ok(ci_err)),
+        Some(Err("network timeout".into())),
+        Some(Ok(sample_activity())),
+        None,
+        None,
+    ];
+    let origins = vec![
+        crate::repo::Origin::Yours,
+        crate::repo::Origin::Yours,
+        crate::repo::Origin::Yours,
+        crate::repo::Origin::Yours,
+        crate::repo::Origin::Yours,
+        crate::repo::Origin::Other,
+        crate::repo::Origin::Unknown,
+    ];
+
+    let out = crate::render::ci_status(
+        &remotes,
+        &online,
+        &origins,
+        &[],
+        crate::style::Style::plain(),
+    );
+    assert!(
+        out.starts_with(
+            "5 GitHub repositories: 1 failing, 2 unknown, 1 passing, 1 with no CI runs."
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("webshop: [CI] CI failing on main (build)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Unknown (check failed):\n  chess-bot: ERR unknown (502 Bad Gateway)\n  weather-cli: ERR unknown (network timeout)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Passing:\n  blog-engine: ok CI passing on main"),
+        "{out}"
+    );
+    assert!(out.contains("No CI runs: recipe-api"), "{out}");
+    assert!(out.contains("1 clone from other accounts skipped"), "{out}");
+    assert!(out.contains("1 non-GitHub repository skipped"), "{out}");
+}
+
+#[test]
+fn open_prs_handles_counts_capped_and_unknown_without_claiming_zero() {
+    let remotes = vec![gh_remote("webshop", "me"), gh_remote("blog-engine", "me")];
+    let origins = vec![crate::repo::Origin::Yours, crate::repo::Origin::Yours];
+
+    let ok_prs = vec![
+        Some(Ok(Activity {
+            open_prs: 3,
+            prs_capped: false,
+            ..sample_activity()
+        })),
+        Some(Ok(Activity {
+            open_prs: 100,
+            prs_capped: true,
+            ..sample_activity()
+        })),
+    ];
+    let out = crate::render::open_prs(
+        &remotes,
+        &ok_prs,
+        &origins,
+        &[],
+        crate::style::Style::plain(),
+    );
+    assert!(
+        out.starts_with("103+ open pull requests across 2 repositories."),
+        "{out}"
+    );
+    assert!(out.contains("blog-engine  100+ open PRs"), "{out}");
+    assert!(out.contains("webshop      3 open PRs"), "{out}");
+
+    // Zero PRs + no errors -> plain zero message.
+    let none = vec![Some(Ok(sample_activity())), Some(Ok(sample_activity()))];
+    let out_none =
+        crate::render::open_prs(&remotes, &none, &origins, &[], crate::style::Style::plain());
+    assert_eq!(out_none, "No open pull requests found.\n");
+
+    // Zero PRs + one failed lookup -> never claims zero overall.
+    let partial_err = vec![Some(Ok(sample_activity())), Some(Err("timeout".into()))];
+    let out_err = crate::render::open_prs(
+        &remotes,
+        &partial_err,
+        &origins,
+        &[],
+        crate::style::Style::plain(),
+    );
+    assert!(
+        out_err.contains("No open pull requests found in the repositories that could be checked."),
+        "{out_err}"
+    );
+    assert!(
+        out_err.contains("blog-engine: ERR unknown (timeout)"),
+        "{out_err}"
+    );
+}
+
+#[test]
+fn rank_report_omits_zero_only_for_highest_uncommitted() {
+    use crate::ai::intent::{RankDirection, RankMetric};
+    use crate::render::{rank_report, RankRow};
+
+    let dirty = vec![RankRow {
+        name: "webshop".into(),
+        path: PathBuf::from("/r/webshop"),
+        value: 2,
+    }];
+    let out_high = rank_report(
+        RankMetric::Uncommitted,
+        RankDirection::Highest,
+        &dirty,
+        0,
+        0,
+        2,
+        &[],
+        0,
+        &[],
+    );
+    assert!(
+        out_high.contains("Note: 2 clean repositories omitted."),
+        "{out_high}"
+    );
+
+    let out_all_clean = rank_report(
+        RankMetric::Uncommitted,
+        RankDirection::Highest,
+        &[],
+        0,
+        0,
+        3,
+        &[],
+        0,
+        &[],
+    );
+    assert_eq!(
+        out_all_clean,
+        "All 3 eligible repositories are clean (0 uncommitted files).\n"
+    );
+
+    let clean_tie = vec![
+        RankRow {
+            name: "blog-engine".into(),
+            path: PathBuf::from("/r/blog-engine"),
+            value: 0,
+        },
+        RankRow {
+            name: "webshop".into(),
+            path: PathBuf::from("/r/webshop"),
+            value: 0,
+        },
+    ];
+    let out_low = rank_report(
+        RankMetric::Uncommitted,
+        RankDirection::Lowest,
+        &clean_tie,
+        0,
+        0,
+        0,
+        &[],
+        0,
+        &[],
+    );
+    assert!(
+        out_low.starts_with("blog-engine, webshop tie for cleanest with 0 uncommitted files."),
+        "{out_low}"
+    );
+}

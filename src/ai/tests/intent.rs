@@ -87,6 +87,14 @@ fn parse_accepts_every_action_and_ignores_repo_unless_repo_status() {
         Intent::Attention
     );
     assert_eq!(
+        parse(r#"{"action":"ci_status","repo":"ignored"}"#),
+        Intent::CiStatus
+    );
+    assert_eq!(
+        parse(r#"{"action":"open_prs","repo":"ignored"}"#),
+        Intent::OpenPrs
+    );
+    assert_eq!(
         parse(r#"{"action":"unsupported","repo":"ignored"}"#),
         Intent::Unsupported
     );
@@ -163,6 +171,11 @@ fn render_read_as_formats_clean_single_lines() {
     assert_eq!(
         render_read_as(&Intent::Attention),
         "Read as: attention list"
+    );
+    assert_eq!(render_read_as(&Intent::CiStatus), "Read as: CI status");
+    assert_eq!(
+        render_read_as(&Intent::OpenPrs),
+        "Read as: open pull requests"
     );
     assert_eq!(
         render_read_as(&Intent::Unsupported),
