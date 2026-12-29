@@ -83,6 +83,8 @@ pub struct GithubConfig {
 pub struct AiConfig {
     /// Ollama model name. Empty means none is chosen yet.
     pub model: String,
+    /// Optional Groq router model name (used only with `ares ask --groq`).
+    pub groq_model: String,
     /// Port of the local Ollama server (127.0.0.1 only).
     pub ollama_port: u16,
     /// How long to wait for an answer.
@@ -93,6 +95,8 @@ pub struct AiConfig {
 
 /// Default port of a local Ollama server.
 pub const DEFAULT_OLLAMA_PORT: u16 = 11434;
+/// Default model used for optional Groq intent routing (`ares ask --groq`).
+pub const DEFAULT_GROQ_MODEL: &str = "openai/gpt-oss-20b";
 /// Default and allowed range for `ai.timeout_secs`.
 pub const DEFAULT_AI_TIMEOUT_SECS: u64 = 120;
 pub const MIN_AI_TIMEOUT_SECS: u64 = 5;
@@ -179,6 +183,7 @@ impl Default for Config {
             github: GithubConfig::default(),
             ai: AiConfig {
                 model: String::new(),
+                groq_model: DEFAULT_GROQ_MODEL.to_string(),
                 ollama_port: DEFAULT_OLLAMA_PORT,
                 timeout_secs: DEFAULT_AI_TIMEOUT_SECS,
                 unload_after: false,

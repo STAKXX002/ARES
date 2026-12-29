@@ -6,6 +6,7 @@
 
 pub mod answer;
 pub mod ask;
+pub mod groq;
 pub mod http;
 pub mod intent;
 pub mod ollama;

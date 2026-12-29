@@ -54,6 +54,10 @@ impl Sandbox {
             now_secs: DAY * 86_400,
             gh_program: PathBuf::from("/nonexistent/gh"),
             notify_program: PathBuf::from("/nonexistent/notify-send"),
+            curl_program: PathBuf::from("/nonexistent/curl"),
+            secret_tool_program: PathBuf::from("/nonexistent/secret-tool"),
+            groq_api_key: None,
+            stdin_is_tty: false,
         }
     }
 

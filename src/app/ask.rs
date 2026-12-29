@@ -4,6 +4,7 @@ use super::{
     GH_TIMEOUT,
 };
 use crate::ai::ask as ai_ask;
+use crate::ai::groq;
 use crate::ai::intent::{self, Intent, RankDirection, RankMetric};
 use crate::ai::ollama::{Ollama, Settings as OllamaSettings};
 use crate::ai::payload;
@@ -17,6 +18,7 @@ use crate::history;
 use crate::redact::clean_terminal;
 use crate::render::{self, RankRow, RenderOptions, SingleRepoReport};
 use crate::repo::{self, Remote};
+use crate::secret;
 use crate::stale;
 use crate::store::{canonical_repo_key, Store};
 use crate::timefmt;
@@ -41,14 +43,26 @@ pub(super) fn cmd_ask(
         Err(code) => return code,
     };
 
-    let model = args.model.clone().unwrap_or_else(|| p.cfg.ai.model.clone());
+    // `--explain` always stays on local Ollama using `[ai] model` when `--groq` is set.
+    let explain_model = if args.groq {
+        p.cfg.ai.model.clone()
+    } else {
+        args.model.clone().unwrap_or_else(|| p.cfg.ai.model.clone())
+    };
+    let router_model = if args.groq {
+        args.model
+            .clone()
+            .unwrap_or_else(|| p.cfg.ai.groq_model.clone())
+    } else {
+        explain_model.clone()
+    };
     let question = args.question.as_deref().unwrap_or("");
     let started = Instant::now();
 
     // 1. Explicit `--repo <selector>`: print that repository's status from code
     //    with no model call (unless `--explain` is passed).
     if let Some(selector) = args.repo.as_deref() {
-        return handle_repo_flag(selector, &p, args, &model, env, out, err, started);
+        return handle_repo_flag(selector, &p, args, &explain_model, env, out, err, started);
     }
 
     // 2. Existing instant shortcuts (`attention` and `neglected`).
@@ -64,7 +78,7 @@ pub(super) fn cmd_ask(
             question,
             &p,
             args,
-            &model,
+            &explain_model,
             env,
             out,
             err,
@@ -83,20 +97,68 @@ pub(super) fn cmd_ask(
                 .unwrap_or_else(|| path.display().to_string())
         })
         .collect();
-    let router_prompt = intent::build_prompt(question, &repo_names, args.alias);
+    // Groq always aliases discovered repository names (`R1`, `R2`, ...).
+    let router_alias = args.groq || args.alias;
+    let router_prompt = intent::build_prompt(question, &repo_names, router_alias);
     if args.dry_run {
-        print_router_dry_run(args, &router_prompt, &repo_names, out);
+        if args.groq {
+            let body = groq::request_body(&router_model, &router_prompt);
+            print_groq_dry_run(&body, &repo_names, out);
+        } else {
+            print_router_dry_run(args, &router_prompt, &repo_names, out);
+        }
         return 0;
     }
 
-    let ollama = match build_ollama(&model, &p, err) {
-        Ok(o) => o,
-        Err(code) => return code,
+    let raw_reply = if args.groq {
+        let file_path = secret::key_file_path(
+            env.xdg_config_home.as_deref(),
+            env.home.as_deref().and_then(Path::to_str),
+        );
+        let (api_key, _) = match secret::resolve_groq_key(
+            env.groq_api_key.as_deref(),
+            &env.secret_tool_program,
+            file_path.as_deref(),
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = writeln!(err, "ares: {e}");
+                return 1;
+            }
+        };
+        match groq::route(
+            &env.curl_program,
+            &api_key,
+            &router_model,
+            &router_prompt,
+            Duration::from_secs(p.cfg.ai.timeout_secs),
+        ) {
+            Ok(content) => Some(content),
+            Err(e) => {
+                let _ = writeln!(err, "ares: {e}");
+                return 1;
+            }
+        }
+    } else {
+        let ollama = match build_ollama(&router_model, &p, err) {
+            Ok(o) => o,
+            Err(code) => return code,
+        };
+        match ollama.complete_with_schema(&router_prompt, intent::schema(), &mut |_| {}) {
+            Ok(reply) if !reply.truncated => Some(reply.text),
+            Ok(_) => None,
+            Err(crate::ai::ollama::BackendError::BadResponse(_)) => None,
+            Err(e) => {
+                let _ = writeln!(err, "ares: {e}");
+                return 1;
+            }
+        }
     };
-    let routed = match ollama.complete_with_schema(&router_prompt, intent::schema(), &mut |_| {}) {
-        Ok(reply) if !reply.truncated => {
-            let mut parsed = intent::parse(&reply.text);
-            if args.alias {
+
+    let routed = match raw_reply {
+        Some(text) => {
+            let mut parsed = intent::parse(&text);
+            if router_alias {
                 if let Intent::RepoStatus { name } = &parsed {
                     parsed = match intent::de_alias_name(name, &repo_names) {
                         Some(real) => Intent::RepoStatus { name: real },
@@ -121,13 +183,9 @@ pub(super) fn cmd_ask(
             }
             parsed
         }
-        Ok(_) => Intent::Unsupported,
-        Err(crate::ai::ollama::BackendError::BadResponse(_)) => Intent::Unsupported,
-        Err(e) => {
-            let _ = writeln!(err, "ares: {e}");
-            return 1;
-        }
+        None => Intent::Unsupported,
     };
+    let model = explain_model;
 
     match routed {
         Intent::RepoStatus { name } => {
@@ -1056,6 +1114,39 @@ fn type_out(out: &mut dyn Write, text: &str, delay: Option<Duration>) {
         }
     }
     let _ = out.flush();
+}
+
+fn print_groq_dry_run(body_json: &str, repo_names: &[String], out: &mut dyn Write) {
+    let _ = writeln!(
+        out,
+        "Dry run: nothing was sent anywhere and no key was read. Below is the exact request Groq would receive."
+    );
+    let _ = writeln!(out);
+    let _ = writeln!(out, "Method:            POST");
+    let _ = writeln!(out, "URL:               {}", groq::GROQ_ENDPOINT);
+    let _ = writeln!(out, "Header:            Content-Type: application/json");
+    let _ = writeln!(out, "Header:            Authorization: Bearer [redacted]");
+    let _ = writeln!(out, "Size:              {} bytes", body_json.len());
+    let _ = writeln!(out, "Repository names:  replaced with R1, R2, ...");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "----- body begins -----");
+    let _ = writeln!(out, "{body_json}");
+    let _ = writeln!(out, "----- body ends -----");
+
+    if !repo_names.is_empty() {
+        const SHOWN: usize = 50;
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "Alias key (this stays on your machine and is never part of the request):"
+        );
+        for (i, name) in repo_names.iter().take(SHOWN).enumerate() {
+            let _ = writeln!(out, "  R{} = {}", i + 1, clean_terminal(name, '?'));
+        }
+        if repo_names.len() > SHOWN {
+            let _ = writeln!(out, "  ... and {} more", repo_names.len() - SHOWN);
+        }
+    }
 }
 
 fn print_router_dry_run(args: &AskArgs, prompt: &str, repo_names: &[String], out: &mut dyn Write) {

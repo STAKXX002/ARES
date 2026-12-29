@@ -62,6 +62,7 @@ pub(super) fn cmd_config(
         cfg.ai.model.as_str()
     };
     let _ = writeln!(out, "ai.model:           {model}");
+    let _ = writeln!(out, "ai.groq_model:      {}", cfg.ai.groq_model);
     let _ = writeln!(out, "ai.ollama_port:     {}", cfg.ai.ollama_port);
     let _ = writeln!(out, "ai.timeout_secs:    {}", cfg.ai.timeout_secs);
     let _ = writeln!(out, "ai.unload_after:    {}", cfg.ai.unload_after);

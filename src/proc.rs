@@ -13,7 +13,7 @@
 //!   the whole group is killed. Killing only the child would leave
 //!   grandchildren holding the pipes open.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -114,17 +114,49 @@ fn collect(rx: &Receiver<Vec<u8>>, deadline: Instant) -> Option<Vec<u8>> {
 }
 
 pub fn run_capture(
+    cmd: Command,
+    timeout: Duration,
+    max_stdout: usize,
+) -> Result<Captured, ProcError> {
+    run_inner(cmd, None, timeout, max_stdout)
+}
+
+/// Like [`run_capture`], writing `stdin_bytes` to the child's stdin on a
+/// background thread (so large inputs cannot deadlock) and closing stdin.
+pub fn run_capture_with_stdin(
+    cmd: Command,
+    stdin_bytes: &[u8],
+    timeout: Duration,
+    max_stdout: usize,
+) -> Result<Captured, ProcError> {
+    run_inner(cmd, Some(stdin_bytes), timeout, max_stdout)
+}
+
+fn run_inner(
     mut cmd: Command,
+    stdin_bytes: Option<&[u8]>,
     timeout: Duration,
     max_stdout: usize,
 ) -> Result<Captured, ProcError> {
     let mut child = cmd
-        .stdin(Stdio::null())
+        .stdin(if stdin_bytes.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
         .spawn()
         .map_err(ProcError::Spawn)?;
+
+    if let Some(bytes) = stdin_bytes {
+        let mut in_pipe = child.stdin.take().expect("stdin is piped");
+        let owned = bytes.to_vec();
+        thread::spawn(move || {
+            let _ = in_pipe.write_all(&owned);
+        });
+    }
 
     let out_pipe = child.stdout.take().expect("stdout is piped");
     let err_pipe = child.stderr.take().expect("stderr is piped");

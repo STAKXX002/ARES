@@ -37,6 +37,7 @@ pub enum Command {
     FilesDuplicates(DuplicatesArgs),
     Service(ServiceArgs),
     Alerts(AlertsAction),
+    Key(KeyAction),
     Completions(Shell),
     Man,
 }
@@ -58,6 +59,14 @@ impl Shell {
             _ => None,
         }
     }
+}
+
+/// Subcommand of `ares key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyAction {
+    Set { name: String },
+    Status,
+    Remove { name: String },
 }
 
 /// Subcommand of `ares alerts`.
@@ -161,8 +170,11 @@ pub struct AskArgs {
     pub online: bool,
     /// Replace repository names with `R1`, `R2`, ... in the payload.
     pub alias: bool,
-    /// Ollama model to use instead of `[ai] model` from the config file.
+    /// Ollama model to use instead of `[ai] model` from the config file
+    /// (or Groq model instead of `[ai] groq_model` when `--groq` is set).
     pub model: Option<String>,
+    /// Route non-shortcut questions via Groq instead of local Ollama.
+    pub groq: bool,
     /// Ask local Ollama to word the ranked attention list (attention questions
     /// skip Ollama by default).
     pub explain: bool,
@@ -217,6 +229,7 @@ pub const COMMANDS: &[&str] = &[
     "files",
     "service",
     "alerts",
+    "key",
     "completions",
     "man",
     "config",
@@ -305,7 +318,12 @@ const F_LIMIT_RECENT: FlagSpec = flag(
 const F_MODEL: FlagSpec = flag(
     "--model",
     Some("NAME"),
-    "Ollama model to use instead of [ai] model in config",
+    "Model to use instead of [ai] model (or [ai] groq_model with --groq)",
+);
+const F_GROQ: FlagSpec = flag(
+    "--groq",
+    None,
+    "Use Groq over HTTPS for intent routing (opt-in; --explain stays local)",
 );
 const F_DRY_RUN: FlagSpec = flag(
     "--dry-run",
@@ -395,6 +413,25 @@ const ALERTS_SUBCOMMANDS: &[SubcommandSpec] = &[SubcommandSpec {
     flags: &[],
     description: "Send a sample desktop notification using notify-send",
 }];
+
+const KEY_SUBCOMMANDS: &[SubcommandSpec] = &[
+    SubcommandSpec {
+        name: "set",
+        flags: &[],
+        description: "Store an API key in the system keyring via secret-tool (currently: groq)",
+    },
+    SubcommandSpec {
+        name: "status",
+        flags: &[],
+        description:
+            "Show whether a Groq key is configured and where it comes from (never prints it)",
+    },
+    SubcommandSpec {
+        name: "remove",
+        flags: &[],
+        description: "Remove a stored key from the system keyring (currently: groq)",
+    },
+];
 
 const COMPLETIONS_SUBCOMMANDS: &[SubcommandSpec] = &[
     SubcommandSpec {
@@ -487,9 +524,9 @@ const SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "ask",
-        synopsis: "[QUESTION] [-r|--repo NAME] [--model NAME] [--explain] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...",
-        summary: "Answer attention or neglected questions instantly, show one repo with --repo (no model), or route other questions via a local Ollama intent schema so code computes every answer. --dry-run prints the exact prompt and sends nothing",
-        flags: &[F_REPO, F_MODEL, F_EXPLAIN, F_DRY_RUN, F_ONLINE_GH, F_ALIAS, F_SHOW_REJECTED, F_ROOT],
+        synopsis: "[QUESTION] [-r|--repo NAME] [--groq] [--model NAME] [--explain] [--dry-run] [--online] [--alias] [--show-rejected] [--root PATH]...",
+        summary: "Answer attention or neglected questions instantly, show one repo with --repo (no model), or route other questions via local Ollama (or --groq) so code computes every answer. --dry-run prints the exact prompt and sends nothing",
+        flags: &[F_REPO, F_GROQ, F_MODEL, F_EXPLAIN, F_DRY_RUN, F_ONLINE_GH, F_ALIAS, F_SHOW_REJECTED, F_ROOT],
         subcommands: &[],
     },
     CommandSpec {
@@ -540,6 +577,13 @@ const SPECS: &[CommandSpec] = &[
         summary: "Send a sample desktop notification via notify-send",
         flags: &[],
         subcommands: ALERTS_SUBCOMMANDS,
+    },
+    CommandSpec {
+        name: "key",
+        synopsis: "set groq | status | remove groq",
+        summary: "Manage optional API keys in the system keyring via secret-tool (never prints keys)",
+        flags: &[],
+        subcommands: KEY_SUBCOMMANDS,
     },
     CommandSpec {
         name: "completions",
@@ -684,6 +728,7 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
             "files" => parse_files(&rest[1..])?,
             "service" => parse_service(&rest[1..])?,
             "alerts" => Command::Alerts(parse_alerts(&rest[1..])?),
+            "key" => Command::Key(parse_key(&rest[1..])?),
             "completions" => Command::Completions(parse_completions(&rest[1..])?),
             "man" => {
                 if rest.len() > 1 {
@@ -781,6 +826,8 @@ fn parse_ask(args: &[String]) -> Result<AskArgs, CliError> {
         let a = args[i].as_str();
         if a == "--dry-run" {
             out.dry_run = true;
+        } else if a == "--groq" {
+            out.groq = true;
         } else if a == "--online" {
             out.online = true;
         } else if a == "--alias" {
@@ -911,6 +958,49 @@ fn parse_completions(args: &[String]) -> Result<Shell, CliError> {
             "unknown shell '{shell}'. Supported: bash, zsh, fish"
         ))
     })
+}
+
+fn parse_key(args: &[String]) -> Result<KeyAction, CliError> {
+    let Some(sub) = args.first() else {
+        return Err(cli_err(
+            "'key' needs a subcommand: 'set groq', 'status', or 'remove groq'",
+        ));
+    };
+    match sub.as_str() {
+        "status" => {
+            if args.len() > 1 {
+                return Err(cli_err(format!(
+                    "unexpected argument '{}' for 'key status'",
+                    args[1]
+                )));
+            }
+            Ok(KeyAction::Status)
+        }
+        "set" | "remove" => {
+            let Some(name) = args.get(1) else {
+                return Err(cli_err(format!("'key {sub}' needs a key name: 'groq'")));
+            };
+            if name != "groq" {
+                return Err(cli_err(format!(
+                    "unknown key name '{name}'. Supported keys: groq"
+                )));
+            }
+            if args.len() > 2 {
+                return Err(cli_err(format!(
+                    "unexpected argument '{}' for 'key {sub}'",
+                    args[2]
+                )));
+            }
+            if sub == "set" {
+                Ok(KeyAction::Set { name: name.clone() })
+            } else {
+                Ok(KeyAction::Remove { name: name.clone() })
+            }
+        }
+        other => Err(cli_err(format!(
+            "unknown 'key' subcommand '{other}'. Available subcommands: set, status, remove"
+        ))),
+    }
 }
 
 fn parse_alerts(args: &[String]) -> Result<AlertsAction, CliError> {

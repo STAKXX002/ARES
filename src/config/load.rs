@@ -152,6 +152,13 @@ impl Config {
                     }
                     _ => return Err(cerr(e, "model must be a string")),
                 },
+                ("ai", "groq_model") => match &e.value {
+                    Value::Str(s) if valid_model_name(s) => cfg.ai.groq_model = s.clone(),
+                    Value::Str(s) => {
+                        return Err(cerr(e, format!("{s:?} is not a valid model name")))
+                    }
+                    _ => return Err(cerr(e, "groq_model must be a string")),
+                },
                 ("ai", "ollama_port") => cfg.ai.ollama_port = want_int(e, 1, 65535)? as u16,
                 ("ai", "timeout_secs") => {
                     cfg.ai.timeout_secs =

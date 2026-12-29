@@ -17,6 +17,7 @@ const TOKEN_PREFIXES: &[(&str, usize)] = &[
     ("ghu_", 20),
     ("ghs_", 20),
     ("ghr_", 20),
+    ("gsk_", 20),
 ];
 
 fn is_token_char(b: u8) -> bool {

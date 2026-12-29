@@ -335,7 +335,7 @@ fn ask_rejects_two_questions_and_unknown_options() {
 #[test]
 fn help_lists_ask_with_its_model_flag_and_dry_run() {
     let h = help_text();
-    assert!(h.contains("ask [QUESTION] [-r|--repo NAME] [--model NAME] [--explain]"));
+    assert!(h.contains("ask [QUESTION] [-r|--repo NAME] [--groq] [--model NAME] [--explain]"));
     assert!(h.contains("Ollama"));
     assert!(h.contains("--dry-run prints the exact prompt"));
     assert!(!h.contains("so far"));
@@ -585,6 +585,10 @@ fn completions_and_man_only_print_to_stdout_and_touch_nothing_on_disk() {
         now_secs: 1_700_000_000,
         gh_program: gh.program.clone(),
         notify_program: std::path::PathBuf::from("/nonexistent/notify-send"),
+        curl_program: std::path::PathBuf::from("/nonexistent/curl"),
+        secret_tool_program: std::path::PathBuf::from("/nonexistent/secret-tool"),
+        groq_api_key: None,
+        stdin_is_tty: false,
         stdout_is_tty: false,
         stderr_is_tty: false,
         no_color: false,

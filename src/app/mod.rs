@@ -7,6 +7,7 @@ mod ask;
 mod files;
 mod github;
 mod history;
+mod key;
 mod repos;
 mod service;
 mod today;
@@ -39,6 +40,14 @@ pub struct Env {
     pub gh_program: PathBuf,
     /// Desktop notification program. Always `notify-send` in real use; tests substitute a fake.
     pub notify_program: PathBuf,
+    /// HTTP client used for opt-in Groq routing. Always `curl` in real use; tests substitute a fake.
+    pub curl_program: PathBuf,
+    /// Keyring helper used by `ares key` and `ares ask --groq`. Always `secret-tool` in real use.
+    pub secret_tool_program: PathBuf,
+    /// Value of `GROQ_API_KEY`, if set (never printed or logged).
+    pub groq_api_key: Option<String>,
+    /// Whether standard input is a terminal (used for hidden key prompts).
+    pub stdin_is_tty: bool,
     /// Whether standard output is a terminal, where colors, Unicode symbols,
     /// and typing animations may be used.
     pub stdout_is_tty: bool,
@@ -66,6 +75,10 @@ impl Env {
             utf8_locale: crate::style::env_is_utf8(),
             gh_program: PathBuf::from("gh"),
             notify_program: PathBuf::from("notify-send"),
+            curl_program: PathBuf::from("curl"),
+            secret_tool_program: PathBuf::from("secret-tool"),
+            groq_api_key: env::var("GROQ_API_KEY").ok(),
+            stdin_is_tty: std::io::IsTerminal::is_terminal(&std::io::stdin()),
             now_secs: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
@@ -123,6 +136,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
         Command::FilesDuplicates(d) => files::cmd_files_duplicates(&inv.global, &d, env, out, err),
         Command::Service(s) => service::cmd_service(&inv.global, &s, env, out, err),
         Command::Alerts(a) => watch::cmd_alerts(&inv.global, a, env, out, err),
+        Command::Key(k) => key::cmd_key(&k, env, out, err),
         Command::Completions(shell) => {
             let _ = write!(out, "{}", cli::completions(shell));
             0
