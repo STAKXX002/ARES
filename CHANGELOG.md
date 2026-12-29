@@ -33,6 +33,15 @@
   commits on local branches via `git rev-list --count --branches`, parked
   state, and local note) with no model call unless `--explain` is passed, and
   executable `try: ares ask --repo <selector>` disambiguation lines.
+- Optional Groq intent router (`ares ask --groq`, configurable via
+  `[ai] groq_model`, default `openai/gpt-oss-20b`) calling Groq over HTTPS
+  via `curl -q -K -` with key and body on stdin only, forced `R1`/`R2`
+  aliasing in both `REPOS` and `QUESTION`, strict JSON schema, no automatic
+  fallback either way, and `--explain` staying on local Ollama.
+- Key management (`ares key set groq | status | remove groq`) using
+  `secret-tool` (libsecret, 10s timeout), hidden terminal prompt restoring
+  echo on Ctrl+C (`SIGINT`), shared key validation across `GROQ_API_KEY`,
+  keyring, and `0600` non-symlink key file, and `gsk_` token redaction.
 - Two-field JSON-schema intent router (`action` and `repo`) for non-shortcut
   `ares ask` questions (`repo_status`, `most_commits`, `fewest_commits`,
   `newest`, `oldest`, `most_uncommitted`, `fewest_uncommitted`, `neglected`,

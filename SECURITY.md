@@ -38,8 +38,12 @@ remaining risks.
    `[index] max_hash_bytes`. Remote URLs are reduced to `owner/name` on parse
    so embedded tokens are dropped; non-GitHub remotes omit their URL. Error
    text from `git` and `gh` is redacted before display.
-6. **No cloud AI backend.** The only model backend is local Ollama, and its
-   client refuses non-loopback addresses before connecting.
+6. **Local AI by default; opt-in Groq router only.** Local Ollama on
+   `127.0.0.1` is the default backend, and its client refuses non-loopback
+   addresses before connecting. Only passing `ares ask --groq` explicitly
+   contacts `https://api.groq.com/openai/v1/chat/completions` over HTTPS for
+   intent routing, with no automatic fallback either way. `--explain` always
+   stays on local Ollama.
 7. **Untrusted text is data.** Repository names, notes, indexed file names,
    doc excerpts, commit subjects, branch and workflow names, notification
    titles, and error messages have control and Unicode bidi characters stripped
@@ -101,10 +105,33 @@ contact GitHub, through your own `gh` login.
   `repo`; `repo` is ignored unless `action` is `repo_status`). Invalid or
   truncated output becomes `unsupported`. Code validates repo names and
   computes every answer.
+- **Opt-in Groq routing (`ares ask --groq`).** This is a new way data leaves
+  the machine. It sends only the aliased prompt (exact discovered repo names
+  replaced with `R1`, `R2`, ... in both `REPOS` and `QUESTION`) and strict JSON
+  schema (`additionalProperties: false`, all fields including nullable `repo`
+  required) over HTTPS (`--proto =https --tlsv1.2`) to `api.groq.com` via
+  `curl -q -K -`. Both the `Authorization` header and the JSON body are passed
+  on stdin, never in process arguments. Notes, file contents, commit messages,
+  branch names, workflow names, remote URLs, and paths are never sent.
+  `--groq --dry-run` prints the request with the key redacted and does not read
+  any key or call `curl`. `--explain` always stays on local Ollama.
+- **Groq API key handling (`ares key` and `--groq`).** Lookup order is
+  `GROQ_API_KEY`, system keyring (`secret-tool`, attributes `service ares key
+  groq`, 10-second timeout), then `$XDG_CONFIG_HOME/ares/groq_key` (default
+  `~/.config/ares/groq_key`, opened with `O_NOFOLLOW`, regular file only,
+  refused if `mode & 0o077 != 0`). All three sources share one validator that
+  strips trailing `\r`/`\n` and rejects empty keys, whitespace, quotes,
+  backslashes, and control characters. `ares key set groq` disables terminal
+  echo and restores it on exit or Ctrl+C (`SIGINT`), passing the key to
+  `secret-tool` on stdin only. `gsk_` tokens are redacted from error output.
 - **Read-only.** `ares ask` writes nothing to disk or the database and never
   executes model output.
 
 Remaining risks:
+
+- With `--groq`, exact discovered repo names are replaced with `R1`, `R2`, ...,
+  but misspelled repository names or other text typed inside the question
+  leave the machine as typed.
 
 - A directory name is attacker-influenced text read by the model (for example,
   prompt-injection text). Escaping, data framing, lack of tools, and

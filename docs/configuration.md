@@ -22,6 +22,7 @@ accounts = []                 # your GitHub user and organization names, e.g. ["
 
 [ai]
 model = ""                    # Ollama model name, e.g. "qwen2.5:3b"; empty = none chosen
+groq_model = "openai/gpt-oss-20b" # Groq router model used only with `ares ask --groq`
 ollama_port = 11434           # local Ollama server, 1 to 65535 (127.0.0.1 only)
 timeout_secs = 120            # how long to wait for an answer, 5 to 900
 unload_after = false          # ask Ollama to free the model's memory after each answer

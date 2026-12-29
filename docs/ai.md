@@ -38,6 +38,31 @@ check the `Read as:` line before relying on a ranking. Pass `--explain` to
 also ask Ollama to word the note-free measured facts; nothing leaves your
 computer. Notes are never sent to the model.
 
+## Optional Groq router (`--groq`)
+
+Local Ollama is always the default. If you explicitly pass `--groq`, ARES
+sends only the aliased routing prompt (`R1`, `R2`, ... in both `REPOS` and
+`QUESTION`) over HTTPS to `https://api.groq.com/openai/v1/chat/completions`
+using `curl -q -K -` (key and body on stdin only, never in argv) and a strict
+JSON schema (`action` and nullable `repo`, both required,
+`additionalProperties: false`). There is no automatic fallback between Ollama
+and Groq. `--explain` always stays on local Ollama, and `--groq --dry-run`
+prints the exact request with `Authorization: Bearer [redacted]` without
+reading any key or running `curl`.
+
+Manage the key with `secret-tool` (libsecret):
+
+```bash
+ares key set groq      # hidden prompt (or piped stdin) -> system keyring
+ares key status        # shows whether a key exists and its source, never the key
+ares key remove groq   # removes from keyring and warns if env/file remains
+```
+
+Lookup order: `GROQ_API_KEY`, system keyring (`secret-tool`), then
+`$XDG_CONFIG_HOME/ares/groq_key` (`~/.config/ares/groq_key`, mode `0600`, no
+symlink). Default router model is `openai/gpt-oss-20b` (set `[ai] groq_model`
+in `config.toml` or pass `--model NAME`).
+
 One-time setup:
 
 ```bash
