@@ -14,22 +14,22 @@ count on local branches) with no model call.
 
 For any other question, `ares ask` sends only the question and sanitized
 repository names (aliased as `R1`, `R2`, ... with `--alias`) to local
-[Ollama](https://ollama.com) with a strict JSON schema. The model returns only
-an intent and typed arguments:
+[Ollama](https://ollama.com) with a strict two-field JSON schema (`action` and
+`repo`). Allowed actions:
 
-- `repo_status(name)` (validated against discovered repositories; ambiguous
-  names print `try: ares ask --repo <selector>` commands)
-- `rank(commits | last_commit | uncommitted, highest | lowest)` (other-account
-  clones are excluded from rankings)
+- `repo_status` (uses `repo`, validated against discovered repositories;
+  ambiguous names print `try: ares ask --repo <selector>` commands)
+- `most_commits`, `fewest_commits`, `newest`, `oldest`, `most_uncommitted`,
+  `fewest_uncommitted` (other-account clones are excluded from rankings)
 - `neglected`
 - `attention`
 - `unsupported`
 
-Invalid, truncated, or low-confidence (`confident: false`) output becomes
-`unsupported`. Every answer begins with one `Read as:` line and is computed
-and printed by code. Pass `--explain` to also ask Ollama to word the
-note-free measured facts; nothing leaves your computer. Notes are never sent
-to the model.
+`repo` is ignored unless `action` is `repo_status`. Invalid or truncated
+output becomes `unsupported`. Every answer begins with one `Read as:` line
+and is computed and printed by code. Pass `--explain` to also ask Ollama to
+word the note-free measured facts; nothing leaves your computer. Notes are
+never sent to the model.
 
 One-time setup:
 

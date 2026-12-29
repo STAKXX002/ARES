@@ -97,9 +97,10 @@ contact GitHub, through your own `gh` login.
   plainly.
 - **Intent routing.** Non-shortcut `ares ask` questions send only the
   question and sanitized repo names (aliased with `--alias`, never notes or
-  file contents) to Ollama under a closed JSON schema. Invalid, truncated, or
-  unsure output becomes `unsupported`. Code validates repo names and computes
-  every answer.
+  file contents) to Ollama under a closed two-field JSON schema (`action` and
+  `repo`; `repo` is ignored unless `action` is `repo_status`). Invalid or
+  truncated output becomes `unsupported`. Code validates repo names and
+  computes every answer.
 - **Read-only.** `ares ask` writes nothing to disk or the database and never
   executes model output.
 

@@ -33,13 +33,16 @@
   commits on local branches via `git rev-list --count --branches`, parked
   state, and local note) with no model call unless `--explain` is passed, and
   executable `try: ares ask --repo <selector>` disambiguation lines.
-- JSON-schema intent router for non-shortcut `ares ask` questions
-  (`repo_status`, `rank`, `neglected`, `attention`, `unsupported`), with a
-  `Read as:` line, strict validation (invalid/unsure becomes `unsupported`),
-  and code-computed rankings excluding other-account clones.
-- `scripts/eval-routing.sh` (out of CI) to score 30 varied phrasings against
-  a real local Ollama model, separating `unsupported` from wrong routes and
-  reporting time per question.
+- Two-field JSON-schema intent router (`action` and `repo`) for non-shortcut
+  `ares ask` questions (`repo_status`, `most_commits`, `fewest_commits`,
+  `newest`, `oldest`, `most_uncommitted`, `fewest_uncommitted`, `neglected`,
+  `attention`, `unsupported`), with a `Read as:` line, strict validation
+  (invalid/truncated becomes `unsupported`; `repo` ignored unless
+  `repo_status`), and code-computed rankings excluding other-account clones.
+- `scripts/eval-routing.sh` (out of CI) to score 30 eval phrasings plus 10
+  held-out phrasings against a real local Ollama model via a loopback proxy,
+  saving raw replies and failure reasons, separating `unsupported` from wrong
+  routes, and reporting time per question.
 - `ares park` and `ares unpark` (with `--repo` / `-r`, matching like `note`),
   stored in a standalone `parked_repos` table (schema v5). Parked repos are
   never called stale or neglected (and AI facts mark them parked), while
