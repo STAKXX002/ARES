@@ -1,5 +1,6 @@
 mod answer;
 mod ask;
+mod groq;
 mod http;
 mod intent;
 mod ollama;

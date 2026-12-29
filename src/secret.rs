@@ -294,6 +294,7 @@ pub fn resolve_groq_key(
     match keyring_lookup(secret_tool_program, SECRET_TOOL_TIMEOUT) {
         KeyringLookup::Found(k) => return Ok((k, KeySource::Keyring)),
         KeyringLookup::NotFound | KeyringLookup::MissingTool => {}
+        KeyringLookup::Error(e) if e.starts_with("keyring key rejected:") => return Err(e),
         KeyringLookup::Error(e) => keyring_note = Some(e),
     }
 

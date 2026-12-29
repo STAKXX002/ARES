@@ -776,3 +776,46 @@ fn ask_parses_repo_flag_long_short_and_rejects_invalid() {
     assert!(err("ask --repo=").contains("non-empty"));
     assert!(err("ask -r a --repo b").contains("only be given once"));
 }
+
+#[test]
+fn ask_groq_and_key_subcommands_parse_and_appear_in_docs() {
+    assert_eq!(
+        cmd("ask --groq hello"),
+        Command::Ask(AskArgs {
+            question: Some("hello".into()),
+            groq: true,
+            ..AskArgs::default()
+        })
+    );
+    assert_eq!(
+        cmd("key set groq"),
+        Command::Key(KeyAction::Set {
+            name: "groq".into()
+        })
+    );
+    assert_eq!(cmd("key status"), Command::Key(KeyAction::Status));
+    assert_eq!(
+        cmd("key remove groq"),
+        Command::Key(KeyAction::Remove {
+            name: "groq".into()
+        })
+    );
+    assert!(err("key").contains("subcommand"));
+    assert!(err("key set other").contains("unknown key name"));
+    assert!(err("key remove other").contains("unknown key name"));
+    assert!(err("key status extra").contains("unexpected argument"));
+
+    let help = help_text();
+    assert!(help.contains("--groq"), "{help}");
+    assert!(
+        help.contains("key set groq | status | remove groq"),
+        "{help}"
+    );
+    let man = man_page();
+    assert!(man.contains("\\-\\-groq"), "{man}");
+    assert!(man.contains(".B ares key"), "{man}");
+    for sh in [Shell::Bash, Shell::Zsh, Shell::Fish] {
+        let c = completions(sh);
+        assert!(c.contains("groq") && c.contains("key"), "{sh:?}: {c}");
+    }
+}

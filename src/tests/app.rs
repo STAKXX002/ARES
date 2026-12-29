@@ -3984,3 +3984,195 @@ fn uncommitted_ranking_omits_zero_only_for_highest_and_push_note_prints_on_last_
         "{out}"
     );
 }
+
+#[test]
+fn groq_router_aliases_question_skips_fallback_supports_dry_run_and_keeps_explain_local() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let s = Sandbox::new();
+    let web = s.repo("webshop");
+    commit_at(&web, "c1", s.env().now_secs - 100);
+    s.write_config(&format!("[scan]\nroots = [\"{}\"]\n", s.code().display()));
+
+    let fake_key = "gsk_FAKEENDTOENDKEY0123456789abcdefgh";
+    let curl_stdin = s.root.path().join("curl_stdin.log");
+    let curl_argv = s.root.path().join("curl_argv.log");
+    let fake_curl = s.root.path().join("fake-curl");
+    fs::write(
+        &fake_curl,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\ncat > '{}'\nprintf '%s' '{{\"choices\":[{{\"message\":{{\"content\":\"{{\\\"action\\\":\\\"repo_status\\\",\\\"repo\\\":\\\"R1\\\"}}\"}}}}]}}'\n",
+            curl_argv.display(),
+            curl_stdin.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_curl, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // --dry-run does not read any key or call curl, and aliases repo names inside the question.
+    let mut dry_env = s.env();
+    dry_env.curl_program = fake_curl.clone();
+    dry_env.groq_api_key = None;
+    dry_env.secret_tool_program = std::path::PathBuf::from("/nonexistent/secret-tool");
+    let (c, dry_out, err) = go(&["ask", "--groq", "--dry-run", "how is webshop?"], &dry_env);
+    assert_eq!(c, 0, "{err}");
+    assert!(
+        dry_out.contains("Authorization: Bearer [redacted]"),
+        "{dry_out}"
+    );
+    assert!(dry_out.contains("openai/gpt-oss-20b"), "{dry_out}");
+    assert!(dry_out.contains("how is R1?"), "{dry_out}");
+    assert!(
+        !dry_out.contains("webshop\"") && !dry_out.contains("how is webshop?"),
+        "{dry_out}"
+    );
+    assert!(!curl_argv.exists(), "curl must not run on --dry-run");
+
+    // Live --groq route works with no Ollama running, aliases both REPOS and QUESTION.
+    let mut groq_env = s.env();
+    groq_env.curl_program = fake_curl.clone();
+    groq_env.groq_api_key = Some(fake_key.into());
+    let (c, out, err) = go(&["ask", "--groq", "how is webshop?"], &groq_env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.starts_with("Read as: status of webshop\n"), "{out}");
+    assert!(!fs::read_to_string(&curl_argv).unwrap().contains(fake_key));
+    let stdin_txt = fs::read_to_string(&curl_stdin).unwrap();
+    assert!(stdin_txt.contains("how is R1?"), "{stdin_txt}");
+    assert!(!stdin_txt.contains("how is webshop?"), "{stdin_txt}");
+
+    // --groq failure never falls back to Ollama.
+    let fail_curl = s.root.path().join("fail-curl");
+    fs::write(&fail_curl, "#!/bin/sh\ncat >/dev/null\nexit 22\n").unwrap();
+    fs::set_permissions(&fail_curl, fs::Permissions::from_mode(0o755)).unwrap();
+    let srv = FakeHttp::serve(vec![generate(r#"{"action":"attention","repo":null}"#)]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv.addr.port()
+    ));
+    let mut fail_env = groq_env.clone();
+    fail_env.curl_program = fail_curl;
+    let (c, _, err) = go(&["ask", "--groq", "how is webshop?"], &fail_env);
+    assert_eq!(c, 1);
+    assert!(err.contains("Groq request failed"), "{err}");
+    assert_eq!(srv.requests().len(), 0, "must never fall back to Ollama");
+
+    // --groq --explain routes via Groq and explains via local Ollama only.
+    let srv_exp = FakeHttp::serve(vec![generate(&reply_json(&[(
+        "webshop has 2 commits on local branches.",
+        &["F3"],
+    )]))]);
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {}\ntimeout_secs = 5\n",
+        s.code().display(),
+        srv_exp.addr.port()
+    ));
+    let (c, out, err) = go(
+        &["ask", "--groq", "--explain", "how is webshop?"],
+        &groq_env,
+    );
+    assert_eq!(c, 0, "{err}");
+    assert!(out.starts_with("Read as: status of webshop\n"), "{out}");
+    assert!(out.contains("AI summary (m1 via local Ollama"), "{out}");
+    assert_eq!(srv_exp.requests().len(), 1);
+}
+
+#[test]
+fn groq_config_default_and_validation_and_ollama_no_fallback_to_groq() {
+    let s = Sandbox::new();
+    let (c, out, err) = go(&["config"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(
+        out.contains("ai.groq_model:      openai/gpt-oss-20b"),
+        "{out}"
+    );
+
+    s.write_config("[ai]\ngroq_model = \"custom/router-v1\"\n");
+    let (c, out, err) = go(&["config"], &s.env());
+    assert_eq!(c, 0, "{err}");
+    assert!(
+        out.contains("ai.groq_model:      custom/router-v1"),
+        "{out}"
+    );
+
+    // Ollama failure never falls back to Groq even when GROQ_API_KEY is set.
+    let _web = s.repo("webshop");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    s.write_config(&format!(
+        "[scan]\nroots = [\"{}\"]\n[ai]\nmodel = \"m1\"\nollama_port = {port}\ntimeout_secs = 5\n",
+        s.code().display()
+    ));
+    let marker = s.root.path().join("curl_called");
+    let fake_curl = s.root.path().join("fake-curl");
+    fs::write(
+        &fake_curl,
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+    )
+    .unwrap();
+    let mut env = s.env();
+    env.curl_program = fake_curl;
+    env.groq_api_key = Some("gsk_FAKEKEY0123456789abcdefghijklm".into());
+    let (c, _, err) = go(&["ask", "hello world"], &env);
+    assert_eq!(c, 1);
+    assert!(err.contains("Ollama is not running"), "{err}");
+    assert!(
+        !marker.exists(),
+        "Ollama failure must never fall back to Groq"
+    );
+}
+
+#[test]
+fn key_status_and_remove_report_sources_and_warn_on_remaining_fallbacks() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let s = Sandbox::new();
+    let cfg_dir = s.xdg().join("ares");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let key_file = cfg_dir.join("groq_key");
+    fs::write(&key_file, "gsk_FAKEFILEKEY0123456789abcdefghij\n").unwrap();
+    fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let fake_st = s.root.path().join("fake-st");
+    let calls = s.root.path().join("st_calls.log");
+    fs::write(
+        &fake_st,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = lookup ]; then exit 1; fi\nexit 0\n",
+            calls.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_st, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut env = s.env();
+    env.secret_tool_program = fake_st;
+    env.groq_api_key = Some("gsk_FAKEENVKEY0123456789abcdefghijk".into());
+
+    let (c, out, err) = go(&["key", "status"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("GROQ_API_KEY"), "{out}");
+    assert!(
+        !out.contains("FAKEENVKEY") && !out.contains("FAKEFILEKEY"),
+        "{out}"
+    );
+
+    let (c, out, err) = go(&["key", "remove", "groq"], &env);
+    assert_eq!(c, 0, "{err}");
+    assert!(out.contains("Removed Groq API key"), "{out}");
+    assert!(out.contains("GROQ_API_KEY"), "{out}");
+    assert!(out.contains("key file"), "{out}");
+    assert!(fs::read_to_string(&calls)
+        .unwrap()
+        .contains("clear service ares key groq"));
+
+    // Missing secret-tool reports install hint on remove.
+    let mut no_st = s.env();
+    no_st.secret_tool_program = std::path::PathBuf::from("/nonexistent/secret-tool");
+    let (c, _, err) = go(&["key", "remove", "groq"], &no_st);
+    assert_eq!(c, 1);
+    assert!(err.contains("sudo apt install libsecret-tools"), "{err}");
+}

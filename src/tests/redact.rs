@@ -8,6 +8,7 @@ fn github_tokens_of_every_kind_are_removed() {
         "ghu_abcdefghijklmnopqrstuvwxyz0123456789",
         "ghs_abcdefghijklmnopqrstuvwxyz0123456789",
         "ghr_abcdefghijklmnopqrstuvwxyz0123456789",
+        "gsk_abcdefghijklmnopqrstuvwxyz0123456789",
         "github_pat_11ABCDEFG0abcdefghijkl_mnopqrstuvwxyz0123456789",
     ] {
         let text = format!("failed with token {t} while calling");
